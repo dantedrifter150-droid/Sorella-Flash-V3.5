@@ -25,7 +25,7 @@ const TECHNOLOGIES = [
 const INTENT_PATTERNS: Array<{ intent: RequestIntent; patterns: RegExp[] }> = [
   {
     intent: "debug_project",
-    patterns: [/\b(debug|bug|error|broken|crash|fix the issue|not working|failing)\b/i]
+    patterns: [/\b(debug|bug|error|broken|crash|fix|not working|failing)\b/i]
   },
   {
     intent: "explain_project",
