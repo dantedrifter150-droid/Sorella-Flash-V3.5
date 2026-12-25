@@ -76,10 +76,17 @@ function byteLength(value: string): number {
 }
 
 function cleanOutput(value: string, maxBytes: number): string {
-  const withoutAnsi = value.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "");
+  const withoutAnsi = value.replace(/\\u001b\\[[0-?]*[ -/]*[@-~]/g, "");
   const bytes = encoder.encode(withoutAnsi);
   if (bytes.byteLength <= maxBytes) return withoutAnsi;
-  return new TextDecoder().decode(bytes.slice(0, maxBytes)) + "\n[output truncated]";
+
+  const marker = "\\n[output truncated]";
+  const markerBytes = encoder.encode(marker);
+  if (maxBytes <= markerBytes.byteLength) {
+    return new TextDecoder().decode(markerBytes.slice(0, maxBytes));
+  }
+  const contentBudget = maxBytes - markerBytes.byteLength;
+  return new TextDecoder().decode(bytes.slice(0, contentBudget)) + marker;
 }
 
 /**
