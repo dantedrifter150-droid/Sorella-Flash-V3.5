@@ -1,10 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { BuildRunnerResult } from "./build-verification.js";
 import type { WorkerAvailability, WorkerLease, WorkerRecord } from "./worker-control-plane.js";
+import { validateWorkerLoad, type WorkerLoadSnapshot } from "./worker-load-protection.js";
 
 export interface WorkerIdentity { workerId: string; }
 export interface WorkerControlPlanePort {
-  heartbeat(workerId: string, activeJobIds: string[]): Promise<WorkerRecord>;
+  heartbeat(workerId: string, activeJobIds: string[], load?: WorkerLoadSnapshot): Promise<WorkerRecord>;
   setWorkerAvailability(workerId: string, availability: WorkerAvailability): Promise<WorkerRecord>;
   claimNext(workerId: string): Promise<WorkerLease | null>;
   complete(workerId: string, jobId: string, leaseToken: string, result: BuildRunnerResult): Promise<unknown>;
@@ -99,7 +100,15 @@ export function createSorellaWorkerHttpHandler(
             new Set(body.activeJobIds).size !== body.activeJobIds.length) {
           throw new HttpError(400, "INVALID_REQUEST", "activeJobIds must be a unique array of at most eight job IDs.");
         }
-        const worker = await controlPlane.heartbeat(identity.workerId, body.activeJobIds as string[]);
+        let load: WorkerLoadSnapshot | undefined;
+        if (body.load !== undefined) {
+          if (!isObject(body.load) || typeof body.load.cpuPercent !== "number" || typeof body.load.memoryPercent !== "number") {
+            throw new HttpError(400, "INVALID_LOAD", "load must include numeric cpuPercent and memoryPercent values.");
+          }
+          load = { cpuPercent: body.load.cpuPercent, memoryPercent: body.load.memoryPercent };
+          try { validateWorkerLoad(load); } catch { throw new HttpError(400, "INVALID_LOAD", "Worker load percentages must be between 0 and 100."); }
+        }
+        const worker = await controlPlane.heartbeat(identity.workerId, body.activeJobIds as string[], load);
         send(response, 200, { worker: { workerId: worker.workerId, availability: worker.availability, activeJobs: worker.activeJobs, lastHeartbeatAt: worker.lastHeartbeatAt } });
         return;
       }
