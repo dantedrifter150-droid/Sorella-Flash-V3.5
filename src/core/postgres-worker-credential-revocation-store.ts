@@ -11,10 +11,10 @@ export class PostgresWorkerCredentialRevocationStore {
     const connection = await this.pool.connect();
     try {
       await connection.query(
-        \`INSERT INTO sorella_revoked_worker_credentials (credential_id, expires_at)
+        `INSERT INTO sorella_revoked_worker_credentials (credential_id, expires_at)
          VALUES ($1, to_timestamp($2::double precision / 1000))
          ON CONFLICT (credential_id) DO UPDATE
-           SET expires_at = GREATEST(sorella_revoked_worker_credentials.expires_at, EXCLUDED.expires_at)\`,
+           SET expires_at = GREATEST(sorella_revoked_worker_credentials.expires_at, EXCLUDED.expires_at)`,
         [credentialId, expiresAtMs]
       );
     } finally {
@@ -27,10 +27,10 @@ export class PostgresWorkerCredentialRevocationStore {
     const connection = await this.pool.connect();
     try {
       const result = await connection.query<{ revoked: boolean }>(
-        \`SELECT EXISTS (
+        `SELECT EXISTS (
            SELECT 1 FROM sorella_revoked_worker_credentials
            WHERE credential_id = $1 AND expires_at > clock_timestamp()
-         ) AS revoked\`,
+         ) AS revoked`,
         [credentialId]
       );
       return result.rows[0]?.revoked === true;
@@ -43,7 +43,7 @@ export class PostgresWorkerCredentialRevocationStore {
     const connection = await this.pool.connect();
     try {
       const result = await connection.query(
-        \`DELETE FROM sorella_revoked_worker_credentials WHERE expires_at <= clock_timestamp()\`
+        `DELETE FROM sorella_revoked_worker_credentials WHERE expires_at <= clock_timestamp()`
       );
       return result.rowCount;
     } finally {
