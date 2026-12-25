@@ -34,3 +34,4 @@ export * from "./core/worker-circuit-breaker.js";
 export * from "./core/worker-load-protection.js";
 export * from "./core/predictive-queue-scaling.js";
 export * from "./core/scaling-guardrails.js";
+export * from "./core/scale-down-guardrails.js";
