@@ -107,6 +107,29 @@ describe("PostgresWorkerControlPlane", () => {
     expect(expiredParameters[0]).toEqual([]);
   });
 
+  it("returns queue age, expired lease, and worker lifecycle metrics from PostgreSQL", async () => {
+    const pool = new FakePool((sql) => {
+      if (sql.includes("FROM sorella_build_jobs")) {
+        return { rows: [{
+          queued: 2, running: 3, completed: 5, failed: 1, expired_leases: 1,
+          oldest_queued_at: new Date(1_000), oldest_queued_age_ms: "2500"
+        }], rowCount: 1 };
+      }
+      if (sql.includes("FROM sorella_workers")) {
+        return { rows: [{ online: 4, draining: 1, offline: 2, stale: 1 }], rowCount: 1 };
+      }
+      return empty();
+    });
+    const queue = new PostgresWorkerControlPlane(pool);
+    const stats = await queue.queueStats();
+    expect(stats).toMatchObject({
+      queued: 2, running: 3, completed: 5, failed: 1, expiredLeases: 1,
+      onlineWorkers: 4, drainingWorkers: 1, offlineWorkers: 2, staleWorkers: 1,
+      oldestQueuedAt: 1_000, oldestQueuedAgeMs: 2_500
+    });
+    expect(pool.connections[0]?.released).toBe(true);
+  });
+
   it("rejects unsafe worker capacity before touching the database", async () => {
     const pool = new FakePool(() => empty());
     const queue = new PostgresWorkerControlPlane(pool);
