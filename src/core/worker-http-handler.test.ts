@@ -13,6 +13,9 @@ function makeControlPlane() {
       workerId, maxConcurrentJobs: 1, availability: "online" as const, activeJobs: activeJobIds.length,
       lastHeartbeatAt: 1, registeredAt: 1
     })),
+    setWorkerAvailability: vi.fn(async (workerId: string, availability: "draining" | "offline") => ({
+      workerId, maxConcurrentJobs: 1, availability, activeJobs: 0, lastHeartbeatAt: 1, registeredAt: 1
+    })),
     claimNext: vi.fn(async (workerId: string) => workerId === "worker-a" ? lease : null),
     complete: vi.fn(async (workerId: string, jobId: string, token: string, result: unknown) => ({ workerId, jobId, token, result })),
     fail: vi.fn(async (workerId: string, jobId: string, token: string, error: string) => ({ workerId, jobId, token, error }))
@@ -76,6 +79,26 @@ describe("authenticated worker HTTP handler", () => {
     });
     expect(response.status).toBe(200);
     expect(cp.heartbeat).toHaveBeenCalledWith("worker-a", ["job-1"]);
+  });
+
+  it("allows authenticated workers to drain or go offline, but not self-register online", async () => {
+    const cp = makeControlPlane();
+    const base = await startServer(cp);
+    const draining = await fetch(base + "/v1/worker/availability", {
+      method: "POST", headers: auth, body: JSON.stringify({ availability: "draining" })
+    });
+    expect(draining.status).toBe(200);
+    expect(cp.setWorkerAvailability).toHaveBeenCalledWith("worker-a", "draining");
+    const offline = await fetch(base + "/v1/worker/availability", {
+      method: "POST", headers: auth, body: JSON.stringify({ availability: "offline" })
+    });
+    expect(offline.status).toBe(200);
+    expect(cp.setWorkerAvailability).toHaveBeenCalledWith("worker-a", "offline");
+    const online = await fetch(base + "/v1/worker/availability", {
+      method: "POST", headers: auth, body: JSON.stringify({ availability: "online" })
+    });
+    expect(online.status).toBe(400);
+    expect(cp.setWorkerAvailability).toHaveBeenCalledTimes(2);
   });
 
   it("settles results using the authenticated worker and lease token", async () => {
