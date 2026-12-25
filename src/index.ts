@@ -45,3 +45,5 @@ export * from "./core/capacity-operation-store.js";
 export * from "./core/postgres-capacity-operation-store.js";
 export * from "./core/capacity-operation-recovery.js";
 export * from "./core/capacity-operation-recovery-service.js";
+
+export * from "./core/capacity-operation-operator-reconciliation-service.js";
