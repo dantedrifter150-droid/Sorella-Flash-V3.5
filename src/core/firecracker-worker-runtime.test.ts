@@ -30,6 +30,22 @@ describe("FirecrackerSandboxRuntime", () => {
     }));
   });
 
+  it("rejects malformed control-plane leases without throwing a raw type error", async () => {
+    const nullLease = makeControlPlane({
+      createMicroVm: vi.fn(async () => null as unknown as { sessionId: string; workerId: string })
+    });
+    await expect(new FirecrackerSandboxRuntime(nullLease).create(policy))
+      .rejects.toThrow("incomplete microVM lease");
+    expect(nullLease.quarantineMicroVm).not.toHaveBeenCalled();
+
+    const invalidWorker = makeControlPlane({
+      createMicroVm: vi.fn(async () => ({ sessionId: "vm-invalid", workerId: 42 } as unknown as { sessionId: string; workerId: string }))
+    });
+    await expect(new FirecrackerSandboxRuntime(invalidWorker).create(policy))
+      .rejects.toThrow("incomplete microVM lease");
+    expect(invalidWorker.quarantineMicroVm).not.toHaveBeenCalled();
+  });
+
   it("rejects unsafe policy before provisioning", async () => {
     const control = makeControlPlane();
     await expect(new FirecrackerSandboxRuntime(control).create({ ...policy, networkAccess: "enabled" as unknown as "disabled" }))
