@@ -78,11 +78,21 @@ describe("WorkerControlPlane", () => {
     expect(await plane.claimNext("worker-a")).toBeNull();
   });
 
-  it("supports draining workers without assigning new work", async () => {
+  it("drains without new claims and refuses offline until active work settles", async () => {
     const plane = new WorkerControlPlane();
     await plane.registerWorker({ workerId: "worker-a", maxConcurrentJobs: 1 });
-    await plane.enqueue(payload, "request-7");
+    const job = await plane.enqueue(payload, "request-7");
+    const lease = await plane.claimNext("worker-a");
+    expect(lease?.jobId).toBe(job.id);
     await plane.setWorkerAvailability("worker-a", "draining");
     expect(await plane.claimNext("worker-a")).toBeNull();
+    await expect(plane.setWorkerAvailability("worker-a", "offline"))
+      .rejects.toMatchObject({ code: "WORKER_HAS_ACTIVE_JOBS" });
+    await plane.complete("worker-a", job.id, lease!.leaseToken, {
+      exitCode: 0, stdout: "ok", stderr: "", durationMs: 15
+    });
+    const offline = await plane.setWorkerAvailability("worker-a", "offline");
+    expect(offline.availability).toBe("offline");
+    expect(offline.activeJobs).toBe(0);
   });
 });
