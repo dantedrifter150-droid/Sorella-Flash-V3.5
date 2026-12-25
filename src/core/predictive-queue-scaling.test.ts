@@ -21,10 +21,10 @@ describe("evaluatePredictiveScaling", () => {
   });
 
   it("predicts rising queue demand and recommends bounded additional workers", () => {
-    const result = evaluatePredictiveScaling(samples([10, 20, 30, 40, 50, 60, 70, 80]), config);
+    const result = evaluatePredictiveScaling(samples([10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110]), config);
     expect(result.recommendation).toBe("scale-up");
     expect(result.observedQueueGrowthPerMinute).toBe(10);
-    expect(result.forecastQueuedJobs).toBe(130);
+    expect(result.forecastQueuedJobs).toBe(160);
     expect(result.additionalWorkers).toBeGreaterThan(0);
     expect(result.recommendedWorkers).toBeLessThanOrEqual(config.maxWorkers);
     expect(result.confidence).toBe("high");
