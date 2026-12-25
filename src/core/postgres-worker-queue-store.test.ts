@@ -69,6 +69,19 @@ describe("PostgresWorkerQueueStore", () => {
     expect(insert?.sql).not.toContain("request-1");
   });
 
+  it("requires zero active jobs before marking a PostgreSQL worker offline", async () => {
+    const pool = new FakePool((sql) => {
+      if (sql.includes("UPDATE sorella_workers SET availability")) return empty();
+      return empty();
+    });
+    const store = new PostgresWorkerQueueStore(pool);
+    await expect(store.setWorkerAvailability("worker-1", "offline"))
+      .rejects.toThrow("cannot go offline while active jobs remain");
+    const update = pool.last.statements.find((statement) => statement.sql.includes("UPDATE sorella_workers SET availability"));
+    expect(update?.sql).toContain("active_jobs = 0");
+    expect(pool.last.released).toBe(true);
+  });
+
   it("locks worker rows before expired job rows during lease recovery", async () => {
     const pool = new FakePool((sql) => {
       if (sql.includes("SELECT DISTINCT worker_id")) return { rows: [{ worker_id: "worker-1" }], rowCount: 1 };
