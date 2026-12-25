@@ -53,6 +53,27 @@ describe("InMemoryCapacityOperationStore", () => {
     await expect(store.create(record())).rejects.toBeInstanceOf(CapacityOperationRevisionConflictError);
   });
 
+  it("lists only non-terminal operations oldest-first with defensive copies", async () => {
+    const store = new InMemoryCapacityOperationStore();
+    await store.create(record());
+    await store.create({ ...record(), operationId: "op-101", createdAt: 200, updatedAt: 200 });
+    await store.create({ ...record(), operationId: "op-099", createdAt: 50, updatedAt: 50 });
+    await store.transition("fleet-a", "op-099", 0, {
+      phase: "provisioning", changedWorkerIds: [], lastError: null
+    });
+    await store.transition("fleet-a", "op-099", 1, {
+      phase: "applied", changedWorkerIds: [], lastError: null
+    });
+
+    const pending = await store.listNonTerminal("fleet-a", 1);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.operationId).toBe("op-100");
+    (pending[0]?.changedWorkerIds as string[]).push("outside-mutation");
+    expect((await store.get("fleet-a", "op-100"))?.changedWorkerIds).toEqual([]);
+    expect(await store.listNonTerminal("fleet-a")).toHaveLength(2);
+    await expect(store.listNonTerminal("fleet-a", 0)).rejects.toThrow(/limit/);
+  });
+
   it("rejects malformed records and invalid worker identities", async () => {
     const store = new InMemoryCapacityOperationStore();
     await expect(store.create({ ...record(), desiredWorkers: -1 })).rejects.toThrow();
