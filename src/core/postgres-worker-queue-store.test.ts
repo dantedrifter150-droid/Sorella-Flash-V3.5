@@ -40,7 +40,7 @@ describe("PostgresWorkerQueueStore", () => {
     const store = new PostgresWorkerQueueStore(pool);
     const lease = await store.claimNext("worker-1", 90_000);
     expect(lease?.jobId).toBe("job-1");
-    expect(lease?.leaseToken).toBe("lease-1");
+    expect(lease?.leaseToken).toMatch(/^[0-9a-f-]{36}$/i);
     expect(pool.last.statements[0]?.sql).toBe("BEGIN");
     expect(pool.last.statements.some((q) => q.sql.includes("LIMIT 1 FOR UPDATE SKIP LOCKED"))).toBe(true);
     expect(pool.last.statements.at(-1)?.sql).toBe("COMMIT");
@@ -49,6 +49,7 @@ describe("PostgresWorkerQueueStore", () => {
 
   it("rolls back a heartbeat that reports a different active lease set", async () => {
     const pool = new FakePool((sql) => {
+      if (sql.includes("FROM sorella_workers")) return { rows: [{ worker_id: "worker-1" }], rowCount: 1 };
       if (sql.includes("SELECT job_id FROM sorella_build_jobs")) return { rows: [{ job_id: "job-1" }], rowCount: 1 };
       return empty();
     });
