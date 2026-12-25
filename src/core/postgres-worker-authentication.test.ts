@@ -4,7 +4,7 @@ import type { SqlConnection, SqlPool } from "./postgres-worker-queue-store.js";
 
 describe("PostgreSQL worker authentication composition", () => {
   it("wires every authentication revocation check through the shared PostgreSQL store", async () => {
-    const query = vi.fn(async () => ({ rows: [{ revoked: false }], rowCount: 0 }));
+    const query = vi.fn(async (_sql: string, _values?: readonly unknown[]) => ({ rows: [{ revoked: false }], rowCount: 0 }));
     const release = vi.fn();
     const connection: SqlConnection = { query, release };
     const pool: SqlPool = { connect: vi.fn(async () => connection) };
