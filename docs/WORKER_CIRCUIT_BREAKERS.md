@@ -42,3 +42,23 @@ normal half-open probe before receiving new work. Apply migration
 The breaker is worker-scoped, not project-scoped. It does not change job retry
 limits or lease-token settlement. An open circuit only blocks new claims;
 already leased jobs may settle normally.
+
+
+## Worker load protection
+
+Workers may report host CPU and memory utilization (percentages from 0 to 100)
+with each heartbeat. At the default 90% CPU or 90% memory threshold, the
+control plane stops assigning that worker new jobs. Existing leases continue
+normally and can be renewed and settled; load shedding is not job cancellation.
+
+A subsequent healthy heartbeat immediately makes the worker eligible again,
+subject to normal concurrency and circuit-breaker checks. If a heartbeat omits
+load telemetry, the previous sample is cleared rather than treated as current.
+The worker agent accepts an optional trusted `getLoad` callback; deployments
+should source these values from their host/runtime telemetry, not from
+untrusted project code.
+
+PostgreSQL deployments must apply `migrations/005_worker_load_protection.sql`.
+The in-memory and PostgreSQL control planes use the same default thresholds.
+This is admission control based on reported host utilization, not a hard
+resource sandbox; enforce CPU and memory limits in the isolated runtime too.
