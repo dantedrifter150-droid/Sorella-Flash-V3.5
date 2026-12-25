@@ -28,7 +28,7 @@ describe("SorellaWorkerAgent", () => {
     const calls: Array<{ url: string; body: Record<string, unknown>; authorization?: string }> = [];
     const fetch: WorkerFetch = async (url, init) => {
       const body = JSON.parse(init.body) as Record<string, unknown>;
-      calls.push({ url, body, authorization: init.headers.authorization });
+      calls.push({ url, body, authorization: init.headers.authorization ?? "" });
       if (url.endsWith("/claim")) return response({ lease });
       if (url.endsWith("/complete")) return response({ job: { status: "completed" } });
       return response({ worker: {} });
