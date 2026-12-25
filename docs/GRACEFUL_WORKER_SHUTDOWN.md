@@ -19,7 +19,8 @@ The agent never marks itself offline before its current job has had an opportuni
 - Added authenticated `POST /v1/worker/availability`.
 - Worker identity is derived from the authenticated credential, never from request JSON.
 - Workers may request only `draining` or `offline`; they cannot promote themselves to `online`.
-- Both the in-memory and PostgreSQL control-plane implementations already expose the availability transition used by the endpoint.
+- Both control-plane implementations reject an `offline` transition while active jobs remain. PostgreSQL enforces this in the update predicate, so the check is atomic with the state change.
+- A worker can therefore remain `draining` while it settles its final active lease, then transition to `offline`.
 - Existing heartbeat and lease ownership rules remain in force while a worker is draining.
 
 ## Regression coverage
