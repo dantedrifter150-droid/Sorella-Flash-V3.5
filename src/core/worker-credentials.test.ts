@@ -15,7 +15,7 @@ describe("WorkerCredentialAuthority", () => {
     const authority = new WorkerCredentialAuthority("s".repeat(48), { now: () => 100_000 });
     const token = authority.issue("worker-east");
     const parts = token.split(".");
-    const signature = parts[2]!;
+    const signature = parts[3]!;
     parts[3] = (signature[0] === "A" ? "B" : "A") + signature.slice(1);
     expect(authority.verify(parts.join("."))).toBeNull();
     expect(authority.verify("not-a-worker-token")).toBeNull();
