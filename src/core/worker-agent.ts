@@ -106,9 +106,15 @@ export class SorellaWorkerAgent {
     this.activeJobId = lease.jobId;
     this.options.onEvent?.({ type: "claimed", jobId: lease.jobId, attempt: lease.attempt });
     let heartbeatFailure: Error | null = null;
+    let heartbeatInFlight: Promise<void> | null = null;
     const heartbeat = setInterval(() => {
-      void this.request("/v1/worker/heartbeat", { activeJobIds: [lease.jobId] })
-        .catch((error: unknown) => { heartbeatFailure = error instanceof Error ? error : new Error("Worker heartbeat failed."); });
+      if (heartbeatInFlight) return;
+      heartbeatInFlight = this.request("/v1/worker/heartbeat", { activeJobIds: [lease.jobId] })
+        .then(() => undefined)
+        .catch((error: unknown) => {
+          heartbeatFailure = error instanceof Error ? error : new Error("Worker heartbeat failed.");
+        })
+        .finally(() => { heartbeatInFlight = null; });
     }, this.heartbeatIntervalMs);
     try {
       const request: BuildRunnerRequest = {
@@ -121,6 +127,8 @@ export class SorellaWorkerAgent {
         limits: { ...lease.payload.limits }
       };
       const result = await this.options.runner.run(request);
+      clearInterval(heartbeat);
+      if (heartbeatInFlight) await heartbeatInFlight;
       if (heartbeatFailure) throw new WorkerAgentError("Worker lost its heartbeat while executing the build.", { cause: heartbeatFailure });
       await this.request(`/v1/worker/jobs/${encodeURIComponent(lease.jobId)}/complete`, {
         leaseToken: lease.leaseToken, result
@@ -128,6 +136,8 @@ export class SorellaWorkerAgent {
       this.options.onEvent?.({ type: "completed", jobId: lease.jobId, exitCode: result.exitCode });
       return true;
     } catch (error) {
+      clearInterval(heartbeat);
+      if (heartbeatInFlight) await heartbeatInFlight;
       const reason = error instanceof Error ? error.message : "Build execution failed.";
       try {
         await this.request(`/v1/worker/jobs/${encodeURIComponent(lease.jobId)}/fail`, {
