@@ -195,7 +195,7 @@ export class PostgresWorkerControlPlane {
 
 interface WorkerRow {
   worker_id: string; max_concurrent_jobs: number; labels: string[] | string;
-  availability: WorkerAvailability; active_jobs: number; last_heartbeat_ms: number; registered_ms: number;
+  availability: WorkerAvailability; active_jobs: number; consecutive_failures?: number;\n  circuit_open_until?: Date | string | null; circuit_probe_active?: boolean;\n  last_heartbeat_ms: number; registered_ms: number;
 }
 interface JobRow {
   job_id: string; idempotency_key: string; payload: BuildJobPayload | string;
