@@ -38,3 +38,4 @@ export * from "./core/scale-down-guardrails.js";
 export * from "./core/adaptive-capacity.js";
 export * from "./core/adaptive-capacity-state-store.js";
 export * from "./core/postgres-adaptive-capacity-state-store.js";
+export * from "./core/adaptive-capacity-coordinator.js";
