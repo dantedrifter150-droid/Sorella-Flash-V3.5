@@ -1,0 +1,254 @@
+import { randomUUID } from "node:crypto";
+import type { BuildRunnerResult } from "./build-verification.js";
+import type { BuildJobPayload, BuildJobRecord, WorkerAvailability, WorkerLease, WorkerRecord } from "./worker-control-plane.js";
+
+export interface SqlResult<Row> { rows: Row[]; rowCount: number; }
+export interface SqlConnection {
+  query<Row = Record<string, unknown>>(sql: string, values?: readonly unknown[]): Promise<SqlResult<Row>>;
+  release(): void;
+}
+export interface SqlPool {
+  connect(): Promise<SqlConnection>;
+}
+
+/** PostgreSQL-backed shared persistence. All state transitions use database transactions. */
+export class PostgresWorkerQueueStore {
+  constructor(private readonly pool: SqlPool) {}
+
+  async registerWorker(input: { workerId: string; maxConcurrentJobs: number; labels?: string[] }): Promise<WorkerRecord> {
+    const result = await this.pool.connect();
+    try {
+      const saved = await result.query<WorkerRow>(
+        `INSERT INTO sorella_workers (worker_id, max_concurrent_jobs, labels, availability, active_jobs, last_heartbeat_at)
+         VALUES ($1, $2, $3::jsonb, 'online', 0, clock_timestamp())
+         ON CONFLICT (worker_id) DO UPDATE SET
+           max_concurrent_jobs = EXCLUDED.max_concurrent_jobs,
+           labels = EXCLUDED.labels,
+           availability = CASE WHEN sorella_workers.availability = 'draining' THEN 'draining' ELSE 'online' END,
+           last_heartbeat_at = clock_timestamp()
+         RETURNING worker_id, max_concurrent_jobs, labels, availability, active_jobs,
+                   extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
+                   extract(epoch from registered_at) * 1000 AS registered_ms`,
+        [input.workerId, input.maxConcurrentJobs, JSON.stringify(input.labels ?? [])]
+      );
+      return mapWorker(saved.rows[0]);
+    } finally { result.release(); }
+  }
+
+  async setWorkerAvailability(workerId: string, availability: WorkerAvailability): Promise<WorkerRecord> {
+    const connection = await this.pool.connect();
+    try {
+      const saved = await connection.query<WorkerRow>(
+        `UPDATE sorella_workers SET availability = $2, last_heartbeat_at = clock_timestamp()
+         WHERE worker_id = $1
+         RETURNING worker_id, max_concurrent_jobs, labels, availability, active_jobs,
+                   extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
+                   extract(epoch from registered_at) * 1000 AS registered_ms`,
+        [workerId, availability]
+      );
+      if (!saved.rows[0]) throw new Error("Worker not found.");
+      return mapWorker(saved.rows[0]);
+    } finally { connection.release(); }
+  }
+
+  async enqueue(payload: BuildJobPayload, idempotencyKey: string, maxAttempts = 2): Promise<BuildJobRecord> {
+    const connection = await this.pool.connect();
+    try {
+      const saved = await connection.query<JobRow>(
+        `INSERT INTO sorella_build_jobs (job_id, idempotency_key, payload, status, attempts, max_attempts)
+         VALUES ($1, $2, $3::jsonb, 'queued', 0, $4)
+         ON CONFLICT (idempotency_key) DO UPDATE SET idempotency_key = EXCLUDED.idempotency_key
+         RETURNING *`,
+        [randomUUID(), idempotencyKey, JSON.stringify(payload), maxAttempts]
+      );
+      return mapJob(saved.rows[0]);
+    } finally { connection.release(); }
+  }
+
+  /** Atomically reserves one FIFO job. SKIP LOCKED lets independent API replicas claim concurrently. */
+  async claimNext(workerId: string, leaseDurationMs: number, heartbeatTimeoutMs = 30_000): Promise<WorkerLease | null> {
+    const connection = await this.pool.connect();
+    try {
+      await connection.query("BEGIN");
+      const workerResult = await connection.query<WorkerRow>(
+        `SELECT worker_id, max_concurrent_jobs, labels, availability, active_jobs,
+                extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
+                extract(epoch from registered_at) * 1000 AS registered_ms
+         FROM sorella_workers WHERE worker_id = $1 FOR UPDATE`, [workerId]
+      );
+      const worker = workerResult.rows[0];
+      if (!worker || worker.availability !== "online" ||
+          Date.now() - Number(worker.last_heartbeat_ms) > heartbeatTimeoutMs ||
+          Number(worker.active_jobs) >= Number(worker.max_concurrent_jobs)) {
+        await connection.query("COMMIT");
+        return null;
+      }
+      const claimed = await connection.query<JobRow>(
+        `SELECT * FROM sorella_build_jobs
+         WHERE status = 'queued' AND attempts < max_attempts
+         ORDER BY created_at, job_id
+         FOR UPDATE SKIP LOCKED LIMIT 1`
+      );
+      const job = claimed.rows[0];
+      if (!job) { await connection.query("COMMIT"); return null; }
+      const token = randomUUID();
+      const updated = await connection.query<JobRow>(
+        `UPDATE sorella_build_jobs
+         SET status = 'running', attempts = attempts + 1, worker_id = $2,
+             lease_token = $3, lease_expires_at = clock_timestamp() + ($4::bigint * interval '1 millisecond'),
+             updated_at = clock_timestamp()
+         WHERE job_id = $1 RETURNING *`,
+        [job.job_id, workerId, token, leaseDurationMs]
+      );
+      await connection.query(
+        "UPDATE sorella_workers SET active_jobs = active_jobs + 1 WHERE worker_id = $1", [workerId]
+      );
+      await connection.query("COMMIT");
+      const record = mapJob(updated.rows[0]);
+      return {
+        jobId: record.id, leaseToken: token,
+        expiresAt: record.leaseExpiresAt!, attempt: record.attempts, payload: record.payload
+      };
+    } catch (error) {
+      await safeRollback(connection);
+      throw error;
+    } finally { connection.release(); }
+  }
+
+  async heartbeat(workerId: string, activeJobIds: string[], leaseDurationMs: number): Promise<void> {
+    const connection = await this.pool.connect();
+    try {
+      await connection.query("BEGIN");
+      const owned = await connection.query<{ job_id: string }>(
+        "SELECT job_id FROM sorella_build_jobs WHERE worker_id = $1 AND status = 'running' FOR UPDATE", [workerId]
+      );
+      const expected = owned.rows.map((row) => row.job_id).sort();
+      const reported = [...activeJobIds].sort();
+      if (expected.length !== reported.length || expected.some((id, index) => id !== reported[index])) {
+        throw new Error("Worker heartbeat does not match active leases.");
+      }
+      const worker = await connection.query(
+        "UPDATE sorella_workers SET last_heartbeat_at = clock_timestamp() WHERE worker_id = $1 AND availability <> 'offline'",
+        [workerId]
+      );
+      if (worker.rowCount !== 1) throw new Error("Worker is missing or offline.");
+      await connection.query(
+        `UPDATE sorella_build_jobs SET lease_expires_at = clock_timestamp() + ($2::bigint * interval '1 millisecond')
+         WHERE worker_id = $1 AND status = 'running'`, [workerId, leaseDurationMs]
+      );
+      await connection.query("COMMIT");
+    } catch (error) {
+      await safeRollback(connection);
+      throw error;
+    } finally { connection.release(); }
+  }
+
+  async settle(input: {
+    workerId: string; jobId: string; leaseToken: string;
+    outcome: { status: "completed"; result: BuildRunnerResult } | { status: "failed"; error: string };
+  }): Promise<BuildJobRecord> {
+    const connection = await this.pool.connect();
+    try {
+      await connection.query("BEGIN");
+      const selected = await connection.query<JobRow>(
+        `SELECT * FROM sorella_build_jobs
+         WHERE job_id = $1 AND worker_id = $2 AND lease_token = $3
+           AND status = 'running' AND lease_expires_at > clock_timestamp()
+         FOR UPDATE`, [input.jobId, input.workerId, input.leaseToken]
+      );
+      const job = selected.rows[0];
+      if (!job) throw new Error("Lease is invalid, expired, or not owned by this worker.");
+      const retry = input.outcome.status === "failed" && Number(job.attempts) < Number(job.max_attempts);
+      const status = input.outcome.status === "completed" ? "completed" : retry ? "queued" : "failed";
+      const saved = await connection.query<JobRow>(
+        `UPDATE sorella_build_jobs SET status = $2, result = $3::jsonb, error_message = $4,
+           worker_id = NULL, lease_token = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
+         WHERE job_id = $1 RETURNING *`,
+        [input.jobId, status, input.outcome.status === "completed" ? JSON.stringify(input.outcome.result) : null,
+         input.outcome.status === "failed" ? input.outcome.error.slice(0, 2000) : null]
+      );
+      await connection.query(
+        "UPDATE sorella_workers SET active_jobs = GREATEST(0, active_jobs - 1) WHERE worker_id = $1", [input.workerId]
+      );
+      await connection.query("COMMIT");
+      return mapJob(saved.rows[0]);
+    } catch (error) {
+      await safeRollback(connection);
+      throw error;
+    } finally { connection.release(); }
+  }
+
+  async recoverExpiredLeases(): Promise<{ requeued: number; failed: number }> {
+    const connection = await this.pool.connect();
+    try {
+      await connection.query("BEGIN");
+      const expired = await connection.query<{ job_id: string; worker_id: string; attempts: number; max_attempts: number }>(
+        `SELECT job_id, worker_id, attempts, max_attempts FROM sorella_build_jobs
+         WHERE status = 'running' AND lease_expires_at <= clock_timestamp()
+         FOR UPDATE SKIP LOCKED`
+      );
+      let requeued = 0;
+      let failed = 0;
+      for (const job of expired.rows) {
+        const status = Number(job.attempts) < Number(job.max_attempts) ? "queued" : "failed";
+        await connection.query(
+          `UPDATE sorella_build_jobs SET status = $2, worker_id = NULL, lease_token = NULL,
+           lease_expires_at = NULL, error_message = 'Worker lease expired before completion.',
+           updated_at = clock_timestamp() WHERE job_id = $1`, [job.job_id, status]
+        );
+        await connection.query(
+          "UPDATE sorella_workers SET active_jobs = GREATEST(0, active_jobs - 1) WHERE worker_id = $1", [job.worker_id]
+        );
+        if (status === "queued") requeued++; else failed++;
+      }
+      await connection.query("COMMIT");
+      return { requeued, failed };
+    } catch (error) {
+      await safeRollback(connection);
+      throw error;
+    } finally { connection.release(); }
+  }
+}
+
+interface WorkerRow {
+  worker_id: string; max_concurrent_jobs: number; labels: string[] | string;
+  availability: WorkerAvailability; active_jobs: number; last_heartbeat_ms: number; registered_ms: number;
+}
+interface JobRow {
+  job_id: string; idempotency_key: string; payload: BuildJobPayload | string; status: BuildJobRecord["status"];
+  attempts: number; max_attempts: number; created_at: Date | string; updated_at: Date | string;
+  worker_id: string | null; lease_token: string | null; lease_expires_at: Date | string | null;
+  result: BuildRunnerResult | string | null; error_message: string | null;
+}
+function parseJson<T>(value: T | string): T { return typeof value === "string" ? JSON.parse(value) as T : value; }
+function epoch(value: Date | string | null): number | undefined {
+  if (value === null) return undefined;
+  const timestamp = value instanceof Date ? value.getTime() : new Date(value).getTime();
+  if (!Number.isFinite(timestamp)) throw new Error("Database returned an invalid timestamp.");
+  return timestamp;
+}
+function mapWorker(row: WorkerRow | undefined): WorkerRecord {
+  if (!row) throw new Error("Database did not return a worker record.");
+  return {
+    workerId: row.worker_id, maxConcurrentJobs: Number(row.max_concurrent_jobs),
+    labels: parseJson(row.labels), availability: row.availability, activeJobs: Number(row.active_jobs),
+    lastHeartbeatAt: Number(row.last_heartbeat_ms), registeredAt: Number(row.registered_ms)
+  };
+}
+function mapJob(row: JobRow | undefined): BuildJobRecord {
+  if (!row) throw new Error("Database did not return a job record.");
+  const leaseExpiresAt = epoch(row.lease_expires_at);
+  return {
+    id: row.job_id, idempotencyKey: row.idempotency_key, payload: parseJson(row.payload), status: row.status,
+    attempts: Number(row.attempts), maxAttempts: Number(row.max_attempts),
+    createdAt: epoch(row.created_at)!, updatedAt: epoch(row.updated_at)!,
+    ...(row.worker_id ? { workerId: row.worker_id } : {}),
+    ...(row.lease_token ? { leaseToken: row.lease_token } : {}),
+    ...(leaseExpiresAt !== undefined ? { leaseExpiresAt } : {}),
+    ...(row.result ? { result: parseJson(row.result) } : {}),
+    ...(row.error_message ? { error: row.error_message } : {})
+  };
+}
+async function safeRollback(connection: SqlConnection): Promise<void> {
+  try { await connection.query("ROLLBACK"); } catch { /* Preserve the original transaction error. */ }
+}
