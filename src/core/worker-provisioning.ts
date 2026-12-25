@@ -89,7 +89,10 @@ export class WorkerCapacityActuator {
     this.lock = options.lock;
     this.scopeId = options.scopeId;
     this.profile = options.profile.trim();
-    this.labels = (options.labels ?? []).map((label) => typeof label === "string" ? label.trim() : label);
+    if (options.labels !== undefined && !Array.isArray(options.labels)) {
+      throw new Error("Worker labels must be provided as an array of non-empty strings.");
+    }
+    this.labels = Object.freeze((options.labels ?? []).map((label) => typeof label === "string" ? label.trim() : label));
     if (this.labels.some((label) => typeof label !== "string" || !label)) {
       throw new Error("Worker labels must be non-empty strings.");
     }
