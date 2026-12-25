@@ -122,3 +122,15 @@ the reconciliation decision with the operation's current revision, and use
 provider idempotency keys for any operation that must be resumed. Terminal
 records are excluded; operational history should be retained separately
 according to the deployment's audit-retention policy.
+
+### Conservative recovery assessment
+
+`assessCapacityOperationRecovery(operation, freshInventory)` is a pure,
+side-effect-free decision helper. It can identify a still-unstarted planned
+operation, verify a provisioning or termination result against journaled
+worker IDs and the observed target count, or confirm that selected workers are
+drained and idle before termination continues. Ambiguous or inconsistent
+states always return `manual-reconciliation`. The helper never calls the
+provider, advances the journal, or authorizes blind retries; the caller must
+persist any resulting phase change with compare-and-swap and use the provider's
+stable idempotency keys for permitted lifecycle calls.
