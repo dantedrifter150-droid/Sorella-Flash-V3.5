@@ -134,10 +134,17 @@ export class WorkerCapacityActuator {
         labels: this.labels
       });
       validateReturnedIds(createdIds, expectedCount);
+      const previousIds = new Set(inventory.map((worker) => worker.workerId));
+      if (createdIds.some((id) => previousIds.has(id))) {
+        throw new Error("Provisioning provider returned worker IDs that already existed before this operation.");
+      }
       const after = await this.readInventory();
-      if (after.length !== desiredWorkers ||
-          createdIds.some((id) => !after.some((worker) => worker.workerId === id))) {
-        throw new Error("Provisioning provider did not produce the requested, verifiable worker capacity.");
+      const expectedIds = new Set([...previousIds, ...createdIds]);
+      if (after.length !== desiredWorkers || after.some((worker) => !expectedIds.has(worker.workerId)) ||
+          expectedIds.size !== after.length ||
+          createdIds.some((id) => !after.some((worker) =>
+            worker.workerId === id && worker.availability === "online" && worker.activeJobs === 0))) {
+        throw new Error("Provisioning provider did not produce the exact, verifiable worker inventory.");
       }
       return {
         status: "applied", operationId, previousWorkers: inventory.length,
@@ -169,8 +176,13 @@ export class WorkerCapacityActuator {
       idempotencyKey: `${operationId}:terminate`, workerIds
     });
     const after = await this.readInventory();
-    if (after.length !== desiredWorkers || after.some((worker) => workerIds.includes(worker.workerId))) {
-      throw new Error("Termination provider did not produce the requested, verifiable worker capacity.");
+    const removedIds = new Set(workerIds);
+    const expectedRemainingIds = new Set(inventory
+      .map((worker) => worker.workerId)
+      .filter((id) => !removedIds.has(id)));
+    if (after.length !== desiredWorkers || after.some((worker) => !expectedRemainingIds.has(worker.workerId)) ||
+        expectedRemainingIds.size !== after.length) {
+      throw new Error("Termination provider changed unrelated worker inventory or failed to reach the exact target.");
     }
     return {
       status: "applied", operationId, previousWorkers: inventory.length,
