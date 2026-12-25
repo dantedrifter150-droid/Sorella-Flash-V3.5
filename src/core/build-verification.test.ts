@@ -54,8 +54,8 @@ describe("BuildVerificationService", () => {
 
   it("bounds build output", async () => {
     const fake = runner({ exitCode: 0, stdout: "x".repeat(100), stderr: "", durationMs: 10 });
-    const result = await new BuildVerificationService(fake.instance, { maxOutputBytes: 12 }).verify({ projectId: "demo", revision: 1, files });
-    expect(result.output.length).toBeLessThan(100);
+    const result = await new BuildVerificationService(fake.instance, { maxOutputBytes: 40 }).verify({ projectId: "demo", revision: 1, files });
+    expect(new TextEncoder().encode(result.output).byteLength).toBeLessThanOrEqual(40);
     expect(result.output).toContain("output truncated");
   });
 
