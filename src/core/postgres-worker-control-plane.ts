@@ -137,6 +137,7 @@ export class PostgresWorkerControlPlane {
     try {
       const result = await connection.query<WorkerRow>(
         `SELECT worker_id, max_concurrent_jobs, labels, availability, active_jobs,
+         consecutive_failures, circuit_open_until, circuit_probe_active,
          extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
          extract(epoch from registered_at) * 1000 AS registered_ms
          FROM sorella_workers ORDER BY worker_id`
@@ -218,6 +219,9 @@ function mapWorker(row: WorkerRow): WorkerRecord {
   return {
     workerId: row.worker_id, maxConcurrentJobs: Number(row.max_concurrent_jobs),
     labels: parseJson(row.labels), availability: row.availability, activeJobs: Number(row.active_jobs),
+    consecutiveFailures: Number(row.consecutive_failures ?? 0),
+    circuitOpenedUntil: row.circuit_open_until ? timestamp(row.circuit_open_until) : null,
+    circuitProbeActive: row.circuit_probe_active ?? false,
     lastHeartbeatAt: Number(row.last_heartbeat_ms), registeredAt: Number(row.registered_ms)
   };
 }
