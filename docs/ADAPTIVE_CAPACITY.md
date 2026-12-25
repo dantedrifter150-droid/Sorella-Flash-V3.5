@@ -156,3 +156,10 @@ observable and serialized without turning a restart into an implicit
 authorization to mutate infrastructure. Use the same PostgreSQL advisory-lock
 implementation for both the actuator and recovery service in multi-replica
 deployments.
+
+
+### Evidence-checked operator resolution
+
+`CapacityOperationOperatorReconciliationService` is the explicit close-out path for a journal entry in `needs-reconciliation`. It runs under the same per-scope capacity lock, reloads the record, requires the operator's expected revision, and obtains a fresh provider inventory before changing the journal. The operator must provide a meaningful evidence note; the note is retained in the bounded journal error/evidence field.
+
+An `applied` resolution is accepted only when every journaled worker ID and the desired fleet count are confirmed by inventory. A `failed` resolution is accepted only when the original worker count is restored and the journaled scale-up workers are absent or the selected scale-down workers are back online. Any mismatch leaves the record in `needs-reconciliation` for further investigation. The service never provisions, drains, or terminates workers. This is an evidence gate, not identity or role-based authorization: the application must expose it only through an authenticated, audited operator endpoint.
