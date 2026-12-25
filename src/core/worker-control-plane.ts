@@ -184,6 +184,10 @@ export class WorkerControlPlane {
       const timestamp = this.now();
       if (worker.availability !== "online" || timestamp - worker.lastHeartbeatAt > this.heartbeatTimeoutMs ||
         worker.activeJobs >= worker.maxConcurrentJobs) return null;
+      const circuit = evaluateWorkerCircuit({ consecutiveFailures: worker.consecutiveFailures,
+        openedUntil: worker.circuitOpenedUntil, probeActive: worker.circuitProbeActive }, timestamp);
+      if (!circuit.allowWork || (circuit.state === "half-open" && worker.activeJobs > 0)) return null;
+      if (circuit.state === "half-open") worker.circuitProbeActive = true;
       const job = [...this.jobs.values()]
         .filter((candidate) => candidate.status === "queued" && candidate.attempts < candidate.maxAttempts)
         .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0];
@@ -205,6 +209,11 @@ export class WorkerControlPlane {
         typeof result.stdout !== "string" || typeof result.stderr !== "string") {
         throw new WorkerControlPlaneError("Worker result is malformed.", "INVALID_RESULT");
       }
+      const worker = this.requireWorker(job.workerId!);
+      const circuit = recordWorkerCircuitOutcome({ consecutiveFailures: worker.consecutiveFailures,
+        openedUntil: worker.circuitOpenedUntil, probeActive: worker.circuitProbeActive }, "success", this.now());
+      Object.assign(worker, { consecutiveFailures: circuit.consecutiveFailures,
+        circuitOpenedUntil: circuit.openedUntil, circuitProbeActive: circuit.probeActive });
       job.status = "completed";
       job.result = clone(result);
       delete job.error;
@@ -215,7 +224,14 @@ export class WorkerControlPlane {
     const error = requiredText(errorInput, "Failure reason").slice(0, 2_000);
     return this.finish(workerIdInput, jobIdInput, leaseTokenInput, (job) => {
       job.error = error;
-      job.status = classifyBuildFailure(error).retryable && job.attempts < job.maxAttempts ? "queued" : "failed";
+      const worker = this.requireWorker(job.workerId!);
+      const classification = classifyBuildFailure(error);
+      const circuit = recordWorkerCircuitOutcome({ consecutiveFailures: worker.consecutiveFailures,
+        openedUntil: worker.circuitOpenedUntil, probeActive: worker.circuitProbeActive },
+        classification.category === "permanent" ? "ignored" : "failure", this.now());
+      Object.assign(worker, { consecutiveFailures: circuit.consecutiveFailures,
+        circuitOpenedUntil: circuit.openedUntil, circuitProbeActive: circuit.probeActive });
+      job.status = classification.retryable && job.attempts < job.maxAttempts ? "queued" : "failed";
       delete job.result;
     });
   }
