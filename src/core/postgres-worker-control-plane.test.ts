@@ -142,7 +142,7 @@ describe("PostgresWorkerControlPlane", () => {
     const pool = new FakePool((sql) => {
       statements.push(sql);
       if (sql.includes("SELECT worker_id, availability") && sql.includes("FOR UPDATE")) {
-        return { rows: [{ worker_id: "worker-1", availability: "offline", stale: true }], rowCount: 1 };
+        return { rows: [{ worker_id: "worker-1", availability: "offline", offline_reason: "heartbeat-timeout" }], rowCount: 1 };
       }
       if (sql.includes("SELECT job_id, (lease_expires_at")) {
         return { rows: [{ job_id: "job-1", lease_valid: true }], rowCount: 1 };
