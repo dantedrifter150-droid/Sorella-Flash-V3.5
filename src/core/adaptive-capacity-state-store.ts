@@ -10,6 +10,10 @@ export interface StoredAdaptiveCapacityState {
   updatedAt: number;
 }
 
+export class AdaptiveCapacityRevisionConflictError extends Error {
+  constructor() { super("Adaptive capacity state revision conflict."); this.name = "AdaptiveCapacityRevisionConflictError"; }
+}
+
 export interface AdaptiveCapacityStateStore {
   get(scopeId: string): Promise<StoredAdaptiveCapacityState | null>;
   save(record: StoredAdaptiveCapacityState, expectedRevision?: number): Promise<void>;
@@ -59,7 +63,7 @@ export class InMemoryAdaptiveCapacityStateStore implements AdaptiveCapacityState
     validateRecord(record);
     const current = this.records.get(record.scopeId);
     if (expectedRevision !== undefined && (current?.revision ?? -1) !== expectedRevision) {
-      throw new Error("Adaptive capacity state revision conflict.");
+      throw new AdaptiveCapacityRevisionConflictError();
     }
     if (current && record.revision <= current.revision) throw new Error("Adaptive capacity revision must increase.");
     this.records.set(record.scopeId, structuredClone(record));
