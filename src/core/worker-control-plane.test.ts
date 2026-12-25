@@ -172,6 +172,42 @@ describe("WorkerControlPlane", () => {
     expect(recovered.circuitProbeActive).toBe(false);
   });
 
+  it("automatically restores a stale offline worker after a valid recovery heartbeat", async () => {
+    let now = 1_000;
+    const plane = new WorkerControlPlane({ now: () => now, heartbeatTimeoutMs: 100, leaseDurationMs: 500 });
+    await plane.registerWorker({ workerId: "worker-recover", maxConcurrentJobs: 1 });
+    const job = await plane.enqueue(payload, "recover-valid");
+    const lease = await plane.claimNext("worker-recover");
+    expect(lease?.jobId).toBe(job.id);
+    now += 101;
+    expect(await plane.expireLeases()).toMatchObject({ offlineWorkers: 1, requeued: 0 });
+    const recovered = await plane.heartbeat("worker-recover", [job.id]);
+    expect(recovered.availability).toBe("online");
+    expect(recovered.activeJobs).toBe(1);
+    expect(await plane.claimNext("worker-recover")).toBeNull();
+    const completed = await plane.complete("worker-recover", job.id, lease!.leaseToken, {
+      exitCode: 0, stdout: "recovered", stderr: "", durationMs: 5
+    });
+    expect(completed.status).toBe("completed");
+  });
+
+  it("does not auto-recover a manually disabled worker", async () => {
+    const plane = new WorkerControlPlane();
+    await plane.registerWorker({ workerId: "worker-manual", maxConcurrentJobs: 1 });
+    await plane.setWorkerAvailability("worker-manual", "offline");
+    await expect(plane.heartbeat("worker-manual", [])).rejects.toMatchObject({ code: "WORKER_MANUALLY_OFFLINE" });
+  });
+
+  it("requires lease recovery before restoring a worker with expired active work", async () => {
+    let now = 2_000;
+    const plane = new WorkerControlPlane({ now: () => now, heartbeatTimeoutMs: 50, leaseDurationMs: 40 });
+    await plane.registerWorker({ workerId: "worker-expired", maxConcurrentJobs: 1 });
+    const job = await plane.enqueue(payload, "recover-expired");
+    await plane.claimNext("worker-expired");
+    now += 60;
+    await expect(plane.heartbeat("worker-expired", [job.id])).rejects.toMatchObject({ code: "WORKER_RECOVERY_BLOCKED" });
+  });
+
   it("does not count permanent request errors against worker health", async () => {
     const plane = new WorkerControlPlane({ maxAttempts: 4 });
     await plane.registerWorker({ workerId: "worker-a", maxConcurrentJobs: 1 });
