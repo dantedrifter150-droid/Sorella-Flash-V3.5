@@ -35,7 +35,7 @@ export class WorkerCredentialAuthority {
   private readonly now: () => number;
   private readonly defaultTtlMs: number;
   private readonly maxTtlMs: number;
-  private readonly isCredentialRevoked?: (credentialId: string) => Promise<boolean>;
+  private readonly isCredentialRevoked: ((credentialId: string) => Promise<boolean>) | undefined;
 
   constructor(secret: string | Uint8Array, options: WorkerCredentialOptions = {}) {
     this.activeKeyId = options.keyId ?? "primary";
