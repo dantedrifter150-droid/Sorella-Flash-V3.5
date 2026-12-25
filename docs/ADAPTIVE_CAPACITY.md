@@ -44,3 +44,19 @@ progress.
 This persists planner state safely across replicas. It does not automatically
 schedule evaluations or provision/drain workers; those remain explicit
 orchestrator responsibilities.
+
+## Coordinator integration
+
+Use `AdaptiveCapacityCoordinator` as the application boundary for a scaling
+evaluation. Construct it with a state-store adapter and a stable scope ID, then
+call `evaluateAndPersist(samples, config)` for each fresh queue snapshot batch.
+It loads the latest state, runs the combined guardrails, and commits the next
+revision. On a typed revision conflict it reloads and reevaluates, up to the
+configured retry limit; infrastructure and validation failures are surfaced
+without being mistaken for concurrency conflicts.
+
+The returned object includes the advisory decision, committed revision,
+evaluation timestamp, and retry count. The caller remains responsible for
+supplying fresh samples, validating current worker inventory, applying
+operator/automation approval policy, and executing worker lifecycle operations.
+A persisted recommendation is not proof that capacity has changed.
