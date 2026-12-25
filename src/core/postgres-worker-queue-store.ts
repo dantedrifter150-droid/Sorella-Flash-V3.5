@@ -205,7 +205,8 @@ export class PostgresWorkerQueueStore {
       const expired = await connection.query<{ job_id: string; worker_id: string; attempts: number; max_attempts: number }>(
         `SELECT job_id, worker_id, attempts, max_attempts FROM sorella_build_jobs
          WHERE status = 'running' AND lease_expires_at <= clock_timestamp()
-         ORDER BY worker_id, job_id FOR UPDATE SKIP LOCKED`
+           AND worker_id = ANY($1::text[])
+         ORDER BY worker_id, job_id FOR UPDATE SKIP LOCKED`, [workerIds]
       );
       let requeued = 0;
       let failed = 0;
