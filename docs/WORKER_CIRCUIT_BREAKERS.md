@@ -21,8 +21,22 @@ The persistent PostgreSQL state is added by migration
 `003_worker_circuit_breakers.sql`. Apply migrations before deploying code that
 reads the new columns. Existing workers default to a closed circuit.
 
+## Automatic worker recovery
+
+A worker that was marked offline because its heartbeat became stale can return
+to service by sending a valid heartbeat. Recovery is transactional and checks
+that the reported active-job IDs exactly match its still-running leases. Every
+such lease must remain unexpired; otherwise lease maintenance must recover the
+job before the worker can return. Valid active leases are renewed as part of
+the heartbeat, and the worker is restored to online without dropping its work.
+
+A worker explicitly set to offline is not automatically re-enabled: its
+heartbeat timestamp is fresh, so an operator must explicitly change its
+availability. Recovery does not reset an open circuit breaker; the worker must
+still pass the normal half-open probe before receiving new work.
+
 ## Boundaries
 
 The breaker is worker-scoped, not project-scoped. It does not change job retry
-limits, lease-token settlement, or worker availability. An open circuit only
-blocks new claims; already leased jobs may settle normally.
+limits or lease-token settlement. An open circuit only blocks new claims;
+already leased jobs may settle normally.
