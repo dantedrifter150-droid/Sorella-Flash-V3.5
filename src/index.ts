@@ -17,3 +17,5 @@ export * from "./core/firecracker-worker-runtime.js";
 export * from "./core/worker-control-plane.js";
 export * from "./core/postgres-worker-queue-store.js";
 export * from "./core/postgres-worker-control-plane.js";
+
+export * from "./core/worker-http-handler.js";
