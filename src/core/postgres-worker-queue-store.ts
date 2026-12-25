@@ -40,13 +40,13 @@ export class PostgresWorkerQueueStore {
     try {
       const saved = await connection.query<WorkerRow>(
         `UPDATE sorella_workers SET availability = $2, last_heartbeat_at = clock_timestamp()
-         WHERE worker_id = $1
+         WHERE worker_id = $1 AND ($2 <> 'offline' OR active_jobs = 0)
          RETURNING worker_id, max_concurrent_jobs, labels, availability, active_jobs,
                    extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
                    extract(epoch from registered_at) * 1000 AS registered_ms`,
         [workerId, availability]
       );
-      if (!saved.rows[0]) throw new Error("Worker not found.");
+      if (!saved.rows[0]) throw new Error("Worker not found or cannot go offline while active jobs remain.");
       return mapWorker(saved.rows[0]);
     } finally { connection.release(); }
   }
