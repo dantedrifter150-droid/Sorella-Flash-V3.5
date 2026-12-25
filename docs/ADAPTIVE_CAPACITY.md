@@ -108,3 +108,17 @@ the infrastructure operation succeeds but before its result is observed.
 Apply `007_capacity_operations.sql` and use `PostgresCapacityOperationStore` to persist each approved capacity mutation independently of the advisory lock. The journal records the fleet scope, stable operation ID, desired and previous worker counts, phase, changed worker IDs, revision, timestamps, and a bounded error description. Phase transitions use revision compare-and-swap, so concurrent or stale writers cannot silently overwrite recovery state. Duplicate operation creation is rejected.
 
 The phases distinguish planned, provisioning, draining, terminating, applied, failed, and needs-reconciliation operations. A process restart can query non-terminal records and reconcile them against provider inventory before retrying. The journal is a recovery primitive; it does not by itself make an infrastructure provider idempotent or safely replay an ambiguous external request. Keep provider-side idempotency keys, and never infer success from a journal phase without fresh inventory verification. The in-memory adapter is for tests only.
+
+### Bounded recovery discovery
+
+Both capacity-operation store adapters expose `listNonTerminal(scopeId, limit)`.
+The query returns only non-terminal operations, oldest first, with a bounded
+page size (1–500; default 100). A recovery worker should poll each fleet scope,
+fetch fresh provider inventory, and reconcile each operation against observed
+worker state before taking action. Treat `provisioning`, `draining`, and
+`terminating` as potentially ambiguous external operations after a crash:
+do not replay them solely because their journal phase is incomplete. Persist
+the reconciliation decision with the operation's current revision, and use
+provider idempotency keys for any operation that must be resumed. Terminal
+records are excluded; operational history should be retained separately
+according to the deployment's audit-retention policy.
