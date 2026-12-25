@@ -65,12 +65,18 @@ describe("PostgresWorkerControlPlane", () => {
     expect(pool.connections.some((connection) => connection.statements.includes("BEGIN"))).toBe(true);
   });
 
-  it("performs lease recovery in a transaction and locks workers before expired jobs", async () => {
-    const pool = new FakePool((sql) => {
+  it("recovers only jobs belonging to worker rows locked first", async () => {
+    let expiredQuery = "";
+    let expiredParameters: readonly unknown[] = [];
+    const pool = new FakePool((sql, values) => {
       if (sql.includes("RETURNING worker_id") && sql.includes("availability = 'offline'")) return { rows: [], rowCount: 0 };
       if (sql.includes("SELECT DISTINCT worker_id")) return { rows: [{ worker_id: "worker-1" }], rowCount: 1 };
+      if (sql.includes("FOR UPDATE SKIP LOCKED")) {
+        expiredQuery = sql;
+        expiredParameters = values;
+        return { rows: [{ job_id: "job-1", worker_id: "worker-1", attempts: 1, max_attempts: 2 }], rowCount: 1 };
+      }
       if (sql.includes("ANY($1::text[])")) return { rows: [{ worker_id: "worker-1" }], rowCount: 1 };
-      if (sql.includes("FOR UPDATE SKIP LOCKED")) return { rows: [{ job_id: "job-1", worker_id: "worker-1", attempts: 1, max_attempts: 2 }], rowCount: 1 };
       return empty();
     });
     const queue = new PostgresWorkerControlPlane(pool);
@@ -81,7 +87,24 @@ describe("PostgresWorkerControlPlane", () => {
     const jobLock = statements.findIndex((sql) => sql.includes("FOR UPDATE SKIP LOCKED"));
     expect(workerLock).toBeGreaterThan(-1);
     expect(jobLock).toBeGreaterThan(workerLock);
+    expect(expiredQuery).toContain("AND worker_id = ANY($1::text[])");
+    expect(expiredParameters[0]).toEqual(["worker-1"]);
     expect(statements.at(-1)).toBe("COMMIT");
+  });
+
+  it("does not recover jobs when the candidate scan found no workers", async () => {
+    let expiredParameters: readonly unknown[] = [];
+    const pool = new FakePool((sql, values) => {
+      if (sql.includes("SELECT DISTINCT worker_id")) return empty();
+      if (sql.includes("FOR UPDATE SKIP LOCKED")) {
+        expiredParameters = values;
+        return empty();
+      }
+      return empty();
+    });
+    const queue = new PostgresWorkerControlPlane(pool);
+    expect(await queue.expireLeases()).toMatchObject({ requeued: 0, failed: 0 });
+    expect(expiredParameters[0]).toEqual([]);
   });
 
   it("rejects unsafe worker capacity before touching the database", async () => {
