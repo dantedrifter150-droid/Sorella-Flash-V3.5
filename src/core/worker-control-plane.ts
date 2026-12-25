@@ -129,7 +129,9 @@ export class WorkerControlPlane {
           existing?.offlineReason === "operator" ? "offline" : "online",
         activeJobs: existing?.activeJobs ?? 0, lastHeartbeatAt: timestamp, registeredAt: existing?.registeredAt ?? timestamp,
         consecutiveFailures: existing?.consecutiveFailures ?? 0, circuitOpenedUntil: existing?.circuitOpenedUntil ?? null,
-        circuitProbeActive: existing?.circuitProbeActive ?? false, offlineReason: existing?.offlineReason ?? null
+        circuitProbeActive: existing?.circuitProbeActive ?? false, offlineReason: existing?.offlineReason ?? null,
+        load: existing?.load ?? null, loadReportedAt: existing?.loadReportedAt ?? null,
+        overloaded: existing?.overloaded ?? false
       };
       this.workers.set(workerId, record);
       return clone(record);
