@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import type { BuildStateStore, StoredApplication, StoredPreview } from "./build-state-store.js";
+import { InMemoryBuildStateStore } from "./build-state-store.js";
 import type { BuildPipelineResult, SorellaBuildPipeline } from "./build-pipeline.js";
 import { applyApprovedChangeSet, ChangeApplicationError, rollbackAppliedChangeSet, type AppliedChangeSet } from "./change-application.js";
 import type { ChangeSetPreview } from "./change-set.js";
@@ -20,7 +22,7 @@ export interface PrepareBuildApiInput {
   prompt: string;
 }
 
-interface StoredPreview {
+interface LegacyStoredPreview {
   id: string;
   ownerId: string;
   projectId: string;
@@ -29,7 +31,7 @@ interface StoredPreview {
   createdAt: number;
 }
 
-interface StoredApplication {
+interface LegacyStoredApplication {
   id: string;
   ownerId: string;
   applied: AppliedChangeSet;
@@ -48,14 +50,12 @@ export class BuildApiError extends Error {
 }
 
 export class SorellaBuildApi {
-  private readonly previews = new Map<string, StoredPreview>();
-  private readonly applications = new Map<string, StoredApplication>();
-
   constructor(
     private readonly pipeline: SorellaBuildPipeline,
     private readonly workspaces: ProjectWorkspaceStore,
     private readonly access: ProjectAccessPolicy,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    private readonly state: BuildStateStore = new InMemoryBuildStateStore()
   ) {}
 
   async getProject(identity: ApiIdentity, projectId: string): Promise<ProjectWorkspace> {
@@ -84,7 +84,7 @@ export class SorellaBuildApi {
         prompt: input.prompt
       });
       const previewId = randomUUID();
-      this.previews.set(previewId, {
+      await this.state.savePreview({
         id: previewId,
         ownerId: identity.userId,
         projectId: input.projectId,
@@ -106,7 +106,7 @@ export class SorellaBuildApi {
     identity: ApiIdentity,
     input: { previewId: string; explicitlyApproved: boolean; expectedRevision: number }
   ): Promise<{ applicationId: string; workspace: ProjectWorkspace }> {
-    const stored = this.previews.get(input.previewId);
+    const stored = await this.state.getPreview(input.previewId);
     if (!stored) throw new BuildApiError("Preview not found or expired.", 404, "PREVIEW_NOT_FOUND");
     if (stored.ownerId !== identity.userId) {
       throw new BuildApiError("Preview does not belong to this user.", 404, "PREVIEW_NOT_FOUND");
@@ -127,8 +127,8 @@ export class SorellaBuildApi {
         expectedRevision: input.expectedRevision
       });
       const applicationId = randomUUID();
-      this.applications.set(applicationId, { id: applicationId, ownerId: identity.userId, applied });
-      this.previews.delete(input.previewId);
+      await this.state.saveApplication({ id: applicationId, ownerId: identity.userId, applied });
+      await this.state.deletePreview(input.previewId);
       return { applicationId, workspace: applied.updatedWorkspace };
     } catch (error) {
       if (error instanceof ChangeApplicationError) {
@@ -142,7 +142,7 @@ export class SorellaBuildApi {
     identity: ApiIdentity,
     input: { applicationId: string; expectedCurrentRevision: number }
   ): Promise<ProjectWorkspace> {
-    const stored = this.applications.get(input.applicationId);
+    const stored = await this.state.getApplication(input.applicationId);
     if (!stored || stored.ownerId !== identity.userId) {
       throw new BuildApiError("Application not found.", 404, "APPLICATION_NOT_FOUND");
     }
@@ -153,7 +153,7 @@ export class SorellaBuildApi {
         applied: stored.applied,
         expectedCurrentRevision: input.expectedCurrentRevision
       });
-      this.applications.delete(input.applicationId);
+      await this.state.deleteApplication(input.applicationId);
       return workspace;
     } catch (error) {
       if (error instanceof ChangeApplicationError) {
