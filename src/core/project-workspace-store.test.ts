@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -28,6 +28,8 @@ describe("JSON project workspace store", () => {
     });
     expect(created.revision).toBe(1);
     expect(await store.get("demo-project")).toEqual(created);
+    const reopenedStore = new JsonFileProjectWorkspaceStore(directories[0]!);
+    expect(await reopenedStore.get("demo-project")).toEqual(created);
     expect((await store.list()).map((item) => item.id)).toEqual(["demo-project"]);
   });
 
@@ -85,7 +87,7 @@ describe("JSON project workspace store", () => {
       .rejects.toMatchObject({ code: "INVALID_WORKSPACE" });
     await store.create({ id: "corrupt", name: "Corrupt" });
     const file = join(directories[directories.length - 1]!, "corrupt.json");
-    await (await import("node:fs/promises")).writeFile(file, "{broken", "utf8");
+    await writeFile(file, "{broken", "utf8");
     await expect(store.get("corrupt")).rejects.toMatchObject({ code: "IO_ERROR" });
   });
 });
