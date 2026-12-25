@@ -292,7 +292,8 @@ export class WorkerControlPlane {
     const seen = new Set<string>();
     for (const file of payload.files) {
       if (!file || typeof file.path !== "string" || typeof file.content !== "string" || file.path.startsWith("/") || file.path.includes("\\") ||
-        file.path.split("/").some((part) => !part || part === "." || part === "..") || seen.has(file.path)) {
+        file.path.split("/").some((part) => !part || part === "." || part === "..") ||
+        /[\\u0000-\\u001f\\u007f]/.test(file.path) || seen.has(file.path)) {
         throw new WorkerControlPlaneError("Build job contains an unsafe or duplicate project path.", "INVALID_PAYLOAD");
       }
       seen.add(file.path);
