@@ -14,3 +14,4 @@ export * from "./core/http-handler.js";
 export * from "./core/build-verification.js";
 export * from "./core/sandbox-build-runner.js";
 export * from "./core/firecracker-worker-runtime.js";
+export * from "./core/worker-control-plane.js";
