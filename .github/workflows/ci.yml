@@ -21,6 +21,34 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install
+      - name: Dependency security audit report
+        shell: bash
+        run: |
+          npm audit --json > npm-audit-report.json || true
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const report = JSON.parse(fs.readFileSync('npm-audit-report.json', 'utf8'));
+          const counts = report.metadata?.vulnerabilities ?? {};
+          const lines = [
+            '## Dependency security audit',
+            '',
+            `Total: ${counts.total ?? 'unknown'} | Critical: ${counts.critical ?? 0} | High: ${counts.high ?? 0} | Moderate: ${counts.moderate ?? 0} | Low: ${counts.low ?? 0}`,
+            '',
+            '| Package | Severity | Direct | Installed range | Fix available |',
+            '|---|---|---:|---|---|'
+          ];
+          for (const [name, item] of Object.entries(report.vulnerabilities ?? {})) {
+            lines.push(`| ${name} | ${item.severity} | ${item.isDirect ? 'yes' : 'no'} | ${item.range ?? 'n/a'} | ${typeof item.fixAvailable === 'object' ? JSON.stringify(item.fixAvailable) : String(item.fixAvailable)} |`);
+          }
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\\n') + '\\n');
+          console.log(lines.join('\\n'));
+          NODE
+      - name: Upload dependency audit report
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-audit-report
+          path: npm-audit-report.json
+          if-no-files-found: error
       - name: Type-check
         run: npm run typecheck
       - name: Run tests
