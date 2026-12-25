@@ -147,9 +147,12 @@ Revision conflicts are reported per operation rather than overwriting newer
 state.
 
 The coordinator intentionally does not provision, drain, or terminate workers.
-A still-planned operation and a safely-drained operation are returned as
-`action-required` for a separately approved executor to handle. This keeps
-crash recovery observable and serialized without turning a restart into an
-implicit authorization to mutate infrastructure. Use the same PostgreSQL
-advisory-lock implementation for both the actuator and recovery service in
-multi-replica deployments.
+It reconciles only the oldest non-terminal operation per pass: later journal
+entries may depend on earlier outcomes, so one inventory snapshot is never
+applied to multiple operations as if they were independent. A still-planned
+operation and a safely-drained operation are returned as `action-required`
+for a separately approved executor to handle. This keeps crash recovery
+observable and serialized without turning a restart into an implicit
+authorization to mutate infrastructure. Use the same PostgreSQL advisory-lock
+implementation for both the actuator and recovery service in multi-replica
+deployments.
