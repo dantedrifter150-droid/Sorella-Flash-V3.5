@@ -27,16 +27,16 @@ afterEach(async () => {
 describe("adaptive capacity state stores", () => {
   it("isolates in-memory reads and writes by cloning records", async () => {
     const store = new InMemoryAdaptiveCapacityStateStore();
-    await store.save(record);
+    await store.save(record, -1);
     const loaded = await store.get(record.scopeId);
-    expect(loaded).toEqual(record);
+    expect(loaded).toEqual(record);\n    await expect(store.save({ ...record, revision: 4 }, 0)).rejects.toThrow(/revision conflict/);\n    await store.save({ ...record, revision: 4 }, 3);
     loaded!.state.scaleUp.consecutiveScaleUpSignals = 99;
     expect((await store.get(record.scopeId))!.state.scaleUp.consecutiveScaleUpSignals).toBe(2);
   });
 
   it("persists state across JSON store instances", async () => {
     directory = await mkdtemp(join(tmpdir(), "sorella-capacity-"));
-    await new JsonFileAdaptiveCapacityStateStore(directory).save(record);
+    await new JsonFileAdaptiveCapacityStateStore(directory).save(record, -1);
     const reopened = new JsonFileAdaptiveCapacityStateStore(directory);
     expect(await reopened.get(record.scopeId)).toEqual(record);
   });
