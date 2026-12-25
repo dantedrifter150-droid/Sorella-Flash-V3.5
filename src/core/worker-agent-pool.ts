@@ -35,7 +35,7 @@ export class WorkerAgentPool {
     signal.addEventListener("abort", abort, { once: true });
     this.options.onEvent?.({ type: "pool-started", workerIds: [...this.workerIds] });
     try {
-      await Promise.all(this.workerIds.map(async (workerId) => {
+      const results = await Promise.allSettled(this.workerIds.map(async (workerId) => {
         const agent = this.options.createAgent(workerId);
         try {
           await agent.run(controller.signal);
@@ -43,6 +43,8 @@ export class WorkerAgentPool {
           this.options.onEvent?.({ type: "worker-stopped", workerId });
         }
       }));
+      const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+      if (failed) throw failed.reason;
     } catch (error) {
       controller.abort();
       throw error;
