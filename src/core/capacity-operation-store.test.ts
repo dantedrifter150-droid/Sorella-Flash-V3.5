@@ -33,6 +33,20 @@ describe("InMemoryCapacityOperationStore", () => {
     })).rejects.toBeInstanceOf(CapacityOperationRevisionConflictError);
   });
 
+  it("prevents terminal operations from being reopened", async () => {
+    const store = new InMemoryCapacityOperationStore();
+    await store.create(record());
+    await store.transition("fleet-a", "op-100", 0, {
+      phase: "provisioning", changedWorkerIds: ["worker-1"], lastError: null
+    });
+    await store.transition("fleet-a", "op-100", 1, {
+      phase: "applied", changedWorkerIds: ["worker-1"], lastError: null
+    });
+    await expect(store.transition("fleet-a", "op-100", 2, {
+      phase: "provisioning", changedWorkerIds: ["worker-1"], lastError: null
+    })).rejects.toThrow("phase transition is not allowed");
+  });
+
   it("rejects duplicate operation creation instead of overwriting its intent", async () => {
     const store = new InMemoryCapacityOperationStore();
     await store.create(record());
