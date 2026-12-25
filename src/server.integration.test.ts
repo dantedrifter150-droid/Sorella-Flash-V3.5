@@ -100,6 +100,7 @@ describe("Sorella local application integration", () => {
     const providerPort = await listen(providerServer);
     const appPort = await reservePort();
     const token = "integration-test-token-with-at-least-32-characters";
+    const workerToken = "integration-worker-token-with-at-least-32-characters";
     dataDirectory = await mkdtemp(join(tmpdir(), "sorella-integration-"));
 
     appProcess = spawn(process.execPath, [resolve("dist/server.js")], {
@@ -109,6 +110,8 @@ describe("Sorella local application integration", () => {
         HOST: "127.0.0.1",
         PORT: String(appPort),
         SORELLA_API_TOKEN: token,
+        SORELLA_WORKER_ID: "integration-worker",
+        SORELLA_WORKER_TOKEN: workerToken,
         MODEL_API_ENDPOINT: `http://127.0.0.1:${providerPort}/v1/chat/completions`,
         MODEL_API_KEY: "test-model-key",
         MODEL_NAME: "test-model",
@@ -138,6 +141,44 @@ describe("Sorella local application integration", () => {
     const createdBody = await created.json() as { project: { id: string; revision: number } };
     const projectId = createdBody.project.id;
     expect(createdBody.project.revision).toBe(1);
+
+    const queued = await fetch(`${baseUrl}/v1/build-jobs`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ projectId, idempotencyKey: "integration-build-revision-1" })
+    });
+    expect(queued.status).toBe(202);
+    const queuedBody = await queued.json() as { job: { id: string; status: string; revision: number } };
+    expect(queuedBody.job.status).toBe("queued");
+    expect(queuedBody.job.revision).toBe(1);
+
+    const unauthenticatedWorker = await fetch(`${baseUrl}/v1/worker/claim`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}"
+    });
+    expect(unauthenticatedWorker.status).toBe(401);
+
+    const workerHeaders = { authorization: `Bearer ${workerToken}`, "content-type": "application/json" };
+    const heartbeat = await fetch(`${baseUrl}/v1/worker/heartbeat`, {
+      method: "POST", headers: workerHeaders, body: JSON.stringify({ activeJobIds: [] })
+    });
+    expect(heartbeat.status).toBe(200);
+    const claim = await fetch(`${baseUrl}/v1/worker/claim`, {
+      method: "POST", headers: workerHeaders, body: "{}"
+    });
+    expect(claim.status).toBe(200);
+    const claimBody = await claim.json() as { lease: { jobId: string; leaseToken: string; payload: { projectId: string; revision: number } } };
+    expect(claimBody.lease.jobId).toBe(queuedBody.job.id);
+    expect(claimBody.lease.payload.projectId).toBe(projectId);
+    expect(claimBody.lease.payload.revision).toBe(1);
+
+    const completed = await fetch(`${baseUrl}/v1/worker/jobs/${queuedBody.job.id}/complete`, {
+      method: "POST", headers: workerHeaders,
+      body: JSON.stringify({ leaseToken: claimBody.lease.leaseToken, result: { exitCode: 0, stdout: "build ok", stderr: "", durationMs: 12 } })
+    });
+    expect(completed.status).toBe(200);
+    const completedBody = await completed.json() as { job: { status: string; result: { exitCode: number } } };
+    expect(completedBody.job.status).toBe("completed");
+    expect(completedBody.job.result.exitCode).toBe(0);
 
     const prepared = await fetch(`${baseUrl}/v1/builds`, {
       method: "POST",
