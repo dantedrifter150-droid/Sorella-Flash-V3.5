@@ -42,13 +42,13 @@ A runnable, single-owner development API is now included. It connects the existi
    npm ci
    ```
 
-2. Copy `.env.example` to your environment configuration and set:
+2. Copy `.env.example` to `.env` and set:
    - `SORELLA_API_TOKEN`: a random secret of at least 32 characters.
    - `MODEL_API_ENDPOINT`: the provider's full OpenAI-compatible chat-completions URL.
    - `MODEL_API_KEY`: the provider API key.
    - `MODEL_NAME`: a model supported by that endpoint.
 
-   The server does not load `.env` files automatically. Export these variables in your shell or configure them in your process manager. Never commit real credentials.
+   `npm start` loads the local `.env` file automatically on Node.js 22.9+. The `.env` file and runtime data directory are ignored by Git. Never commit real credentials.
 
 3. Compile and start:
 
