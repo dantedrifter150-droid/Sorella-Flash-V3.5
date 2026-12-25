@@ -187,10 +187,25 @@ export class PostgresWorkerQueueStore {
     const connection = await this.pool.connect();
     try {
       await connection.query("BEGIN");
+      // Keep the global lock order consistent with claim, heartbeat, and settlement:
+      // lock worker rows first, then job rows. The initial read is intentionally unlocked;
+      // the expiry predicate is rechecked by the locked query below.
+      const candidates = await connection.query<{ worker_id: string }>(
+        `SELECT DISTINCT worker_id FROM sorella_build_jobs
+         WHERE status = 'running' AND lease_expires_at <= clock_timestamp() AND worker_id IS NOT NULL
+         ORDER BY worker_id`
+      );
+      const workerIds = candidates.rows.map((row) => row.worker_id);
+      if (workerIds.length) {
+        await connection.query(
+          "SELECT worker_id FROM sorella_workers WHERE worker_id = ANY($1::text[]) ORDER BY worker_id FOR UPDATE",
+          [workerIds]
+        );
+      }
       const expired = await connection.query<{ job_id: string; worker_id: string; attempts: number; max_attempts: number }>(
         `SELECT job_id, worker_id, attempts, max_attempts FROM sorella_build_jobs
          WHERE status = 'running' AND lease_expires_at <= clock_timestamp()
-         FOR UPDATE SKIP LOCKED`
+         ORDER BY worker_id, job_id FOR UPDATE SKIP LOCKED`
       );
       let requeued = 0;
       let failed = 0;
@@ -202,7 +217,8 @@ export class PostgresWorkerQueueStore {
            updated_at = clock_timestamp() WHERE job_id = $1`, [job.job_id, status]
         );
         await connection.query(
-          "UPDATE sorella_workers SET active_jobs = GREATEST(0, active_jobs - 1) WHERE worker_id = $1", [job.worker_id]
+          "UPDATE sorella_workers SET active_jobs = GREATEST(0, active_jobs - 1) WHERE worker_id = $1",
+          [job.worker_id]
         );
         if (status === "queued") requeued++; else failed++;
       }
