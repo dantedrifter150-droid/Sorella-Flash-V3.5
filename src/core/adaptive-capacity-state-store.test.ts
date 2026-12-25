@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -29,7 +29,8 @@ describe("adaptive capacity state stores", () => {
     const store = new InMemoryAdaptiveCapacityStateStore();
     await store.save(record, -1);
     const loaded = await store.get(record.scopeId);
-    expect(loaded).toEqual(record);\n    await expect(store.save({ ...record, revision: 4 }, 0)).rejects.toThrow(/revision conflict/);\n    await store.save({ ...record, revision: 4 }, 3);
+    expect(loaded).toEqual(record);
+    await expect(store.save({ ...record, revision: 4 }, 0)).rejects.toThrow(/revision conflict/);\n    await store.save({ ...record, revision: 4 }, 3);
     loaded!.state.scaleUp.consecutiveScaleUpSignals = 99;
     expect((await store.get(record.scopeId))!.state.scaleUp.consecutiveScaleUpSignals).toBe(2);
   });
