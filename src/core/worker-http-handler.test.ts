@@ -81,6 +81,23 @@ describe("authenticated worker HTTP handler", () => {
     expect(cp.heartbeat).toHaveBeenCalledWith("worker-a", ["job-1"]);
   });
 
+  it("validates and forwards worker load telemetry on heartbeat", async () => {
+    const cp = makeControlPlane();
+    const base = await startServer(cp);
+    const response = await fetch(base + "/v1/worker/heartbeat", {
+      method: "POST", headers: auth,
+      body: JSON.stringify({ activeJobIds: [], load: { cpuPercent: 94, memoryPercent: 60 } })
+    });
+    expect(response.status).toBe(200);
+    expect(cp.heartbeat).toHaveBeenCalledWith("worker-a", [], { cpuPercent: 94, memoryPercent: 60 });
+    const invalid = await fetch(base + "/v1/worker/heartbeat", {
+      method: "POST", headers: auth,
+      body: JSON.stringify({ activeJobIds: [], load: { cpuPercent: 101, memoryPercent: 60 } })
+    });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({ error: { code: "INVALID_LOAD" } });
+  });
+
   it("allows authenticated workers to drain or go offline, but not self-register online", async () => {
     const cp = makeControlPlane();
     const base = await startServer(cp);
