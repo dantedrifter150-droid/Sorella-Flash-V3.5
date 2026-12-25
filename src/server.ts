@@ -11,6 +11,8 @@ import { SorellaBuildApi } from "./core/build-api.js";
 import { createSorellaHttpHandler } from "./core/http-handler.js";
 import { JsonFileProjectWorkspaceStore, WorkspaceStoreError } from "./core/project-workspace-store.js";
 import { JsonFileBuildStateStore } from "./core/build-state-store.js";
+import { WorkerControlPlane } from "./core/worker-control-plane.js";
+import { createSorellaWorkerHttpHandler } from "./core/worker-http-handler.js";
 
 class JsonFileTaskStore implements TaskStore {
   constructor(private readonly directory: string) {}
@@ -38,6 +40,8 @@ interface ServerConfig {
   modelEndpoint: string;
   modelApiKey: string;
   modelName: string;
+  workerId?: string;
+  workerToken?: string;
 }
 
 function requiredEnv(name: string): string {
@@ -53,6 +57,10 @@ function loadConfig(): ServerConfig {
   }
   const apiToken = requiredEnv("SORELLA_API_TOKEN");
   if (apiToken.length < 32) throw new Error("SORELLA_API_TOKEN must contain at least 32 characters.");
+  const workerId = process.env.SORELLA_WORKER_ID?.trim();
+  const workerToken = process.env.SORELLA_WORKER_TOKEN?.trim();
+  if (Boolean(workerId) !== Boolean(workerToken)) throw new Error("SORELLA_WORKER_ID and SORELLA_WORKER_TOKEN must be configured together.");
+  if (workerToken && workerToken.length < 32) throw new Error("SORELLA_WORKER_TOKEN must contain at least 32 characters.");
   return {
     host: process.env.HOST?.trim() || "127.0.0.1",
     port,
@@ -60,7 +68,8 @@ function loadConfig(): ServerConfig {
     apiToken,
     modelEndpoint: requiredEnv("MODEL_API_ENDPOINT"),
     modelApiKey: requiredEnv("MODEL_API_KEY"),
-    modelName: requiredEnv("MODEL_NAME")
+    modelName: requiredEnv("MODEL_NAME"),
+    ...(workerId && workerToken ? { workerId, workerToken } : {})
   };
 }
 
@@ -136,6 +145,18 @@ async function start(): Promise<void> {
     }
   }, Date.now, buildState);
 
+  const workerControlPlane = config.workerId ? new WorkerControlPlane() : null;
+  if (workerControlPlane && config.workerId) {
+    await workerControlPlane.registerWorker({ workerId: config.workerId, maxConcurrentJobs: 1, labels: ["local-development"] });
+  }
+  const workerHandler = workerControlPlane && config.workerToken
+    ? createSorellaWorkerHttpHandler(workerControlPlane, {
+        async authenticateWorker(request) {
+          return authenticateToken(request, config.workerToken!) ? { workerId: config.workerId! } : null;
+        }
+      })
+    : null;
+
   const apiHandler = createSorellaHttpHandler(api, {
     async authenticate(request) {
       return authenticateToken(request, config.apiToken) ? { userId: "local-owner" } : null;
@@ -146,6 +167,41 @@ async function start(): Promise<void> {
     const url = new URL(request.url ?? "/", "http://sorella.local");
     if (url.pathname === "/health" && request.method === "GET") {
       sendJson(response, 200, { status: "ok", service: "sorella-build-api", mode: "single-owner-local" });
+      return;
+    }
+    if (url.pathname.startsWith("/v1/worker/")) {
+      if (!workerHandler) {
+        sendJson(response, 503, { error: { code: "WORKER_NOT_CONFIGURED", message: "Worker execution is not configured on this server." } });
+        return;
+      }
+      await workerHandler(request, response);
+      return;
+    }
+    if (url.pathname === "/v1/build-jobs" && request.method === "POST") {
+      if (!authenticateToken(request, config.apiToken)) {
+        sendJson(response, 401, { error: { code: "UNAUTHENTICATED", message: "Authentication is required." } });
+        return;
+      }
+      if (!workerControlPlane) {
+        sendJson(response, 503, { error: { code: "WORKER_NOT_CONFIGURED", message: "Configure a worker before queueing isolated builds." } });
+        return;
+      }
+      try {
+        const body = await readProjectBody(request);
+        const projectId = typeof body.projectId === "string" ? body.projectId.trim() : "";
+        if (!projectId) throw new Error("projectId is required.");
+        const workspace = await workspaces.get(projectId);
+        if (!workspace) { sendJson(response, 404, { error: { code: "PROJECT_NOT_FOUND", message: "Project was not found." } }); return; }
+        const job = await workerControlPlane.enqueue({
+          projectId: workspace.id, revision: workspace.revision,
+          files: workspace.files.map((file) => ({ ...file })),
+          limits: { timeoutMs: 120_000, memoryMb: 2048, cpuCount: 2, maxOutputBytes: 20_000 }
+        }, typeof body.idempotencyKey === "string" && body.idempotencyKey.trim()
+          ? body.idempotencyKey.trim() : `project:${workspace.id}:revision:${workspace.revision}`);
+        sendJson(response, 202, { job: { id: job.id, status: job.status, projectId: job.payload.projectId, revision: job.payload.revision } });
+      } catch (error) {
+        sendJson(response, 400, { error: { code: "INVALID_BUILD_JOB", message: error instanceof Error ? error.message : "Build job could not be queued." } });
+      }
       return;
     }
     if (url.pathname === "/v1/projects" && (request.method === "GET" || request.method === "POST")) {
@@ -179,7 +235,7 @@ async function start(): Promise<void> {
   server.listen(config.port, config.host, () => {
     console.log(`Sorella API listening on http://${config.host}:${config.port}`);
     console.log(`Data directory: ${config.dataDirectory}`);
-    console.log("Mode: single-owner local development; filesystem persistence; no worker execution is connected.");
+    console.log(`Mode: single-owner local development; filesystem persistence; ${workerControlPlane ? "in-memory worker queue enabled" : "worker execution disabled"}.`);
   });
 
   const shutdown = (signal: string) => {
