@@ -143,6 +143,25 @@ describe("SorellaWorkerAgent", () => {
     expect(runner.run).not.toHaveBeenCalled();
   });
 
+  it("rejects unsafe project paths and resource limits before invoking the runner", async () => {
+    const unsafeLease = {
+      ...lease,
+      payload: { ...payload, files: [{ path: "../outside/package.json", content: "{}" }] }
+    };
+    const fetch: WorkerFetch = async () => response({ lease: unsafeLease });
+    const { runner } = makeRunner();
+    await expect(makeAgent(fetch, runner).runOnce()).rejects.toThrow(/unsafe or duplicate project file/);
+    expect(runner.run).not.toHaveBeenCalled();
+
+    const oversizedLimits = {
+      ...lease,
+      payload: { ...payload, limits: { ...payload.limits, memoryMb: 16_384 } }
+    };
+    const badLimitsFetch: WorkerFetch = async () => response({ lease: oversizedLimits });
+    await expect(makeAgent(badLimitsFetch, runner).runOnce()).rejects.toThrow(/limits are malformed/);
+    expect(runner.run).not.toHaveBeenCalled();
+  });
+
   it("requires a valid worker credential before making an API request", async () => {
     const fetch = vi.fn(async () => response({ lease: null })) as unknown as WorkerFetch;
     const { runner } = makeRunner();
