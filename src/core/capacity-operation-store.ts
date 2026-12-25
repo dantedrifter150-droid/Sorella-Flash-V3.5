@@ -58,6 +58,7 @@ export class InMemoryCapacityOperationStore implements CapacityOperationStore {
     const id = key(scopeId, operationId);
     const current = this.records.get(id);
     if (!current || current.revision !== expectedRevision) throw new CapacityOperationRevisionConflictError();
+    if (!isAllowedTransition(current.phase, next.phase)) throw new Error("Capacity operation phase transition is not allowed.");
     const updated = { ...current, ...next, changedWorkerIds: [...next.changedWorkerIds],
       revision: current.revision + 1, updatedAt: Date.now() };
     validateRecord(updated);
@@ -92,6 +93,19 @@ function validateRecord(record: CapacityOperationRecord): void {
       (record.lastError !== null && (typeof record.lastError !== "string" || record.lastError.length > 2000))) {
     throw new Error("Capacity operation record is invalid.");
   }
+}
+
+function isAllowedTransition(from: CapacityOperationPhase, to: CapacityOperationPhase): boolean {
+  const allowed: Record<CapacityOperationPhase, readonly CapacityOperationPhase[]> = {
+    planned: ["provisioning", "draining", "failed", "needs-reconciliation"],
+    provisioning: ["applied", "failed", "needs-reconciliation"],
+    draining: ["terminating", "failed", "needs-reconciliation"],
+    terminating: ["applied", "failed", "needs-reconciliation"],
+    "needs-reconciliation": ["provisioning", "draining", "terminating", "applied", "failed"],
+    applied: [],
+    failed: []
+  };
+  return allowed[from].includes(to);
 }
 
 function clone(record: CapacityOperationRecord): CapacityOperationRecord {
