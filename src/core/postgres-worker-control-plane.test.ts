@@ -44,7 +44,9 @@ describe("PostgresWorkerControlPlane", () => {
       if (sql.includes("INSERT INTO sorella_build_jobs")) return { rows: [{ ...job, status: "queued", attempts: 0, worker_id: null, lease_token: null, lease_expires_at: null }], rowCount: 1 };
       if (sql.includes("FROM sorella_workers") && sql.includes("FOR UPDATE")) return { rows: [worker], rowCount: 1 };
       if (sql.includes("FROM sorella_build_jobs") && sql.includes("status = 'queued'")) return { rows: [{ ...job, status: "queued" }], rowCount: 1 };
-      if (sql.includes("UPDATE sorella_build_jobs") && sql.includes("RETURNING")) return { rows: [job], rowCount: 1 };
+      if (sql.includes("UPDATE sorella_build_jobs") && sql.includes("RETURNING")) {
+        return { rows: [sql.includes("SET status = $2") ? { ...job, status: "completed", worker_id: null, lease_token: null, lease_expires_at: null } : job], rowCount: 1 };
+      }
       if (sql.includes("WHERE job_id = $1 AND worker_id = $2")) return { rows: [job], rowCount: 1 };
       return empty();
     });
@@ -57,7 +59,7 @@ describe("PostgresWorkerControlPlane", () => {
     const completed = await secondApi.complete("worker-1", "job-1", "lease-1", {
       exitCode: 0, stdout: "ok", stderr: "", durationMs: 120
     });
-    expect(completed.status).toBe("running");
+    expect(completed.status).toBe("completed");
     expect(pool.connections.length).toBeGreaterThanOrEqual(4);
     expect(pool.connections.every((connection) => connection.released)).toBe(true);
     expect(pool.connections.some((connection) => connection.statements.includes("BEGIN"))).toBe(true);
