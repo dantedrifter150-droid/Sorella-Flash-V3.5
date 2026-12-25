@@ -98,7 +98,8 @@ describe("authenticated worker HTTP handler", () => {
       method: "POST", headers: auth,
       body: JSON.stringify({ leaseToken: "token", result: { exitCode: 0, stdout: "x".repeat(1_000_001), stderr: "", durationMs: 1 } })
     });
-    expect(badResult.status).toBe(413);
+    expect(badResult.status).toBe(400);
+    expect(await badResult.json()).toMatchObject({ error: { code: "INVALID_RESULT" } });
     const badHeartbeat = await fetch(base + "/v1/worker/heartbeat", {
       method: "POST", headers: auth, body: JSON.stringify({ activeJobIds: ["job-1", "job-1"] })
     });
