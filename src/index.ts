@@ -29,3 +29,5 @@ export * from "./core/fair-queue-scheduler.js";
 export * from "./core/queue-health-monitor.js";
 
 export * from "./core/failure-recovery-policy.js";
+
+export * from "./core/worker-circuit-breaker.js";
