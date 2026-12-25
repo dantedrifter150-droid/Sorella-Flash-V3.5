@@ -33,7 +33,16 @@ const handler = createSorellaWorkerHttpHandler(controlPlane, {
 const workerToken = authority.issue("worker-01");
 \`\`\`
 
-Store the signing secret in a secret manager or protected environment variable. Do not commit it, log bearer tokens, or send the signing secret to worker machines. Workers receive only their short-lived bearer token. Rotate the signing secret to invalidate all outstanding credentials.
+Store the signing secret in a secret manager or protected environment variable. Do not commit it, log bearer tokens, or send the signing secret to worker machines. Workers receive only their short-lived bearer token. For planned rotation, use a new active key ID and retain the old key as a verification-only key during the overlap window:
+
+```ts
+const authority = new WorkerCredentialAuthority(newSecret, {
+  keyId: "worker-key-2026-02",
+  previousKeys: [{ keyId: "worker-key-2026-01", secret: oldSecret }]
+});
+```
+
+New credentials are signed with the active key. Credentials signed by the previous key remain valid until they expire. After the maximum token lifetime plus clock-skew allowance, remove the old key from `previousKeys`. Key IDs are public identifiers; key material remains secret. Removing a key immediately invalidates every credential signed by it.
 
 ## Security boundary
 
