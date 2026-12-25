@@ -32,6 +32,11 @@ export class PostgresWorkerControlPlane {
   }
 
   registerWorker(input: { workerId: string; maxConcurrentJobs: number; labels?: string[] }): Promise<WorkerRecord> {
+    if (!input.workerId.trim() || !Number.isSafeInteger(input.maxConcurrentJobs) ||
+        input.maxConcurrentJobs < 1 || input.maxConcurrentJobs > 8 ||
+        (input.labels ?? []).some((label) => typeof label !== "string" || !label.trim() || label.length > 100)) {
+      throw new Error("Worker registration is invalid.");
+    }
     return this.store.registerWorker(input);
   }
 
@@ -40,6 +45,8 @@ export class PostgresWorkerControlPlane {
   }
 
   enqueue(payload: BuildJobPayload, idempotencyKey: string): Promise<BuildJobRecord> {
+    validatePayload(payload);
+    if (!idempotencyKey.trim() || idempotencyKey.length > 200) throw new Error("Idempotency key is invalid.");
     return this.store.enqueue(payload, idempotencyKey, this.maxAttempts);
   }
 
@@ -52,11 +59,13 @@ export class PostgresWorkerControlPlane {
   }
 
   complete(workerId: string, jobId: string, leaseToken: string, result: BuildRunnerResult): Promise<BuildJobRecord> {
+    validateResult(result);
     return this.store.settle({ workerId, jobId, leaseToken, outcome: { status: "completed", result } });
   }
 
   fail(workerId: string, jobId: string, leaseToken: string, error: string): Promise<BuildJobRecord> {
-    return this.store.settle({ workerId, jobId, leaseToken, outcome: { status: "failed", error } });
+    if (typeof error !== "string" || !error.trim()) throw new Error("Failure reason is required.");
+    return this.store.settle({ workerId, jobId, leaseToken, outcome: { status: "failed", error: error.slice(0, 2_000) } });
   }
 
   async expireLeases(): Promise<{ requeued: number; failed: number; offlineWorkers: number }> {
@@ -193,4 +202,44 @@ function mapJob(row: JobRow): BuildJobRecord {
     ...(row.result ? { result: parseJson(row.result) } : {}),
     ...(row.error_message ? { error: row.error_message } : {})
   };
+}
+
+function validatePayload(payload: BuildJobPayload): void {
+  if (!payload || typeof payload.projectId !== "string" || !payload.projectId.trim() ||
+      !Number.isSafeInteger(payload.revision) || payload.revision < 0 ||
+      !Array.isArray(payload.files) || payload.files.length > 2_000) {
+    throw new Error("Build job payload is invalid.");
+  }
+  const seen = new Set<string>();
+  const encoder = new TextEncoder();
+  let totalBytes = 0;
+  for (const file of payload.files) {
+    if (!file || typeof file.path !== "string" || typeof file.content !== "string" ||
+        file.path.startsWith("/") || file.path.includes("\\\\") ||
+        file.path.split("/").some((part) => !part || part === "." || part === "..") ||
+        /[\\u0000-\\u001f\\u007f]/.test(file.path) || seen.has(file.path)) {
+      throw new Error("Build job contains an unsafe or duplicate path.");
+    }
+    seen.add(file.path);
+    const bytes = encoder.encode(file.content).byteLength;
+    if (bytes > 2 * 1024 * 1024) throw new Error("Build job contains an oversized file.");
+    totalBytes += bytes;
+  }
+  if (totalBytes > 20 * 1024 * 1024) throw new Error("Build job exceeds the workspace size limit.");
+  const limits = payload.limits;
+  if (!limits || !Number.isSafeInteger(limits.timeoutMs) || limits.timeoutMs < 1 || limits.timeoutMs > 900_000 ||
+      !Number.isSafeInteger(limits.memoryMb) || limits.memoryMb < 1 || limits.memoryMb > 8_192 ||
+      !Number.isSafeInteger(limits.cpuCount) || limits.cpuCount < 1 || limits.cpuCount > 8 ||
+      !Number.isSafeInteger(limits.maxOutputBytes) || limits.maxOutputBytes < 1 || limits.maxOutputBytes > 1_000_000) {
+    throw new Error("Build job resource limits are invalid.");
+  }
+}
+function validateResult(result: BuildRunnerResult): void {
+  if (!result || !Number.isSafeInteger(result.exitCode) || result.exitCode < 0 ||
+      typeof result.stdout !== "string" || typeof result.stderr !== "string" ||
+      !Number.isFinite(result.durationMs) || result.durationMs < 0) {
+    throw new Error("Build result is invalid.");
+  }
+  const outputBytes = new TextEncoder().encode(result.stdout).byteLength + new TextEncoder().encode(result.stderr).byteLength;
+  if (outputBytes > 1_000_000) throw new Error("Build result output exceeds the storage limit.");
 }
