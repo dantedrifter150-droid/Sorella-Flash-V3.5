@@ -30,10 +30,12 @@ such lease must remain unexpired; otherwise lease maintenance must recover the
 job before the worker can return. Valid active leases are renewed as part of
 the heartbeat, and the worker is restored to online without dropping its work.
 
-A worker explicitly set to offline is not automatically re-enabled: its
-heartbeat timestamp is fresh, so an operator must explicitly change its
-availability. Recovery does not reset an open circuit breaker; the worker must
-still pass the normal half-open probe before receiving new work.
+A worker explicitly set to offline is not automatically re-enabled. The
+persistent `offline_reason` field distinguishes operator-disabled workers from
+heartbeat timeouts, even if a long time passes before the worker reconnects.
+Recovery does not reset an open circuit breaker; the worker must still pass the
+normal half-open probe before receiving new work. Apply migration
+`004_worker_recovery_state.sql` before deploying this recovery behavior.
 
 ## Boundaries
 
