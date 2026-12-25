@@ -109,7 +109,10 @@ export function createSorellaWorkerHttpHandler(
           try { validateWorkerLoad(load); } catch { throw new HttpError(400, "INVALID_LOAD", "Worker load percentages must be between 0 and 100."); }
         }
         const worker = await controlPlane.heartbeat(identity.workerId, body.activeJobIds as string[], load);
-        send(response, 200, { worker: { workerId: worker.workerId, availability: worker.availability, activeJobs: worker.activeJobs, lastHeartbeatAt: worker.lastHeartbeatAt } });
+        send(response, 200, { worker: {
+          workerId: worker.workerId, availability: worker.availability, activeJobs: worker.activeJobs,
+          lastHeartbeatAt: worker.lastHeartbeatAt, load: worker.load ?? null, overloaded: worker.overloaded ?? false
+        } });
         return;
       }
       if (availability) {
