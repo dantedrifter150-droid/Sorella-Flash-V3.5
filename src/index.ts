@@ -26,3 +26,4 @@ export * from "./core/worker-agent-pool.js";
 
 export * from "./core/worker-scheduler.js";
 export * from "./core/fair-queue-scheduler.js";
+export * from "./core/queue-health-monitor.js";
