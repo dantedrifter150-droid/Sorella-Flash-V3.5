@@ -74,6 +74,30 @@ describe("WorkerCredentialAuthority", () => {
     })).toThrow(/at least 32 bytes/);
   });
 
+  it("rejects credentials marked revoked by the configured revocation store", async () => {
+    const revokedIds = new Set<string>();
+    const authority = new WorkerCredentialAuthority("r".repeat(48), {
+      isCredentialRevoked: async (credentialId) => revokedIds.has(credentialId)
+    });
+    const token = authority.issue("worker-east");
+    const claims = JSON.parse(Buffer.from(token.split(".")[2]!, "base64url").toString("utf8")) as { jti: string };
+    const request = { headers: { authorization: "Bearer " + token } } as IncomingMessage;
+    await expect(authority.authenticate(request)).resolves.toEqual({ workerId: "worker-east" });
+    revokedIds.add(claims.jti);
+    await expect(authority.authenticate(request)).resolves.toBeNull();
+    // Synchronous cryptographic verification remains separate from revocation I/O.
+    expect(authority.verify(token)).toEqual({ workerId: "worker-east" });
+  });
+
+  it("fails closed when the credential revocation store is unavailable", async () => {
+    const authority = new WorkerCredentialAuthority("r".repeat(48), {
+      isCredentialRevoked: async () => { throw new Error("revocation database unavailable"); }
+    });
+    const token = authority.issue("worker-east");
+    const request = { headers: { authorization: "Bearer " + token } } as IncomingMessage;
+    await expect(authority.authenticate(request)).resolves.toBeNull();
+  });
+
   it("rejects non-Bearer authorization headers", async () => {
     const authority = new WorkerCredentialAuthority("s".repeat(48));
     const request = { headers: { authorization: "Basic abc" } } as IncomingMessage;
