@@ -104,7 +104,7 @@ export function createSorellaWorkerHttpHandler(
       if (claim) {
         if (Object.keys(body).length !== 0) throw new HttpError(400, "INVALID_REQUEST", "Claim requests do not accept worker IDs or other fields.");
         const lease = await controlPlane.claimNext(identity.workerId);
-        send(response, lease ? 200 : 204, lease ? { lease } : { lease: null });
+        send(response, 200, { lease });
         return;
       }
       const jobId = decodeURIComponent((complete ?? fail)![1]!);
