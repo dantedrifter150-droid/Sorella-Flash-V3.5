@@ -1,20 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 import { createPostgresWorkerAuthentication } from "./postgres-worker-authentication.js";
-import type { SqlConnection, SqlPool } from "./postgres-worker-queue-store.js";
+import type { SqlConnection, SqlPool, SqlResult } from "./postgres-worker-queue-store.js";
 
 function makeConnection() {
-  const query = vi.fn(async <Row = Record<string, unknown>>(
-    _sql: string,
-    _values?: readonly unknown[]
-  ) => ({ rows: [{ revoked: false } as Row], rowCount: 0 }));
+  const queryCalls: Array<{ sql: string; values?: readonly unknown[] }> = [];
+  const query: SqlConnection["query"] = async <Row = Record<string, unknown>>(
+    sql: string,
+    values?: readonly unknown[]
+  ): Promise<SqlResult<Row>> => {
+    queryCalls.push({ sql, ...(values ? { values } : {}) });
+    return { rows: [{ revoked: false } as Row], rowCount: 0 };
+  };
   const release = vi.fn();
   const connection: SqlConnection = { query, release };
-  return { connection, query, release };
+  return { connection, queryCalls, release };
 }
 
 describe("PostgreSQL worker authentication composition", () => {
   it("wires every authentication revocation check through the shared PostgreSQL store", async () => {
-    const { connection, query, release } = makeConnection();
+    const { connection, queryCalls, release } = makeConnection();
     const pool: SqlPool = { connect: vi.fn(async () => connection) };
     const { authority, revocations } = createPostgresWorkerAuthentication(
       pool,
@@ -24,8 +28,8 @@ describe("PostgreSQL worker authentication composition", () => {
     const request = { headers: { authorization: `Bearer ${token}` } } as never;
 
     await expect(authority.authenticate(request)).resolves.toEqual({ workerId: "worker-postgres" });
-    expect(query).toHaveBeenCalledOnce();
-    expect(query.mock.calls[0]?.[0]).toContain("sorella_revoked_worker_credentials");
+    expect(queryCalls).toHaveLength(1);
+    expect(queryCalls[0]?.sql).toContain("sorella_revoked_worker_credentials");
     expect(release).toHaveBeenCalledOnce();
     expect(revocations).toBeDefined();
   });
