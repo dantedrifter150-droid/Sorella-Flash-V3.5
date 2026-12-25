@@ -1,8 +1,10 @@
-import { SorellaWorkerAgent } from "./worker-agent.js";
+export interface WorkerAgentRunner {
+  run(signal: AbortSignal): Promise<void>;
+}
 
 export interface WorkerAgentPoolOptions {
   workerIds: string[];
-  createAgent(workerId: string): SorellaWorkerAgent;
+  createAgent(workerId: string): WorkerAgentRunner;
   onEvent?: (event: WorkerAgentPoolEvent) => void;
 }
 
@@ -35,9 +37,6 @@ export class WorkerAgentPool {
     try {
       await Promise.all(this.workerIds.map(async (workerId) => {
         const agent = this.options.createAgent(workerId);
-        if (!(agent instanceof SorellaWorkerAgent)) {
-          throw new Error("Worker pool factory must return a SorellaWorkerAgent.");
-        }
         try {
           await agent.run(controller.signal);
         } finally {
