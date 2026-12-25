@@ -89,8 +89,8 @@ export class WorkerCapacityActuator {
     this.lock = options.lock;
     this.scopeId = options.scopeId;
     this.profile = options.profile.trim();
-    this.labels = [...(options.labels ?? [])];
-    if (this.labels.some((label) => typeof label !== "string" || !label.trim())) {
+    this.labels = (options.labels ?? []).map((label) => typeof label === "string" ? label.trim() : label);
+    if (this.labels.some((label) => typeof label !== "string" || !label)) {
       throw new Error("Worker labels must be non-empty strings.");
     }
   }
@@ -196,7 +196,7 @@ export class WorkerCapacityActuator {
     const ids = new Set<string>();
     for (const worker of workers) {
       if (!worker || typeof worker.workerId !== "string" || !worker.workerId.trim() ||
-          ids.has(worker.workerId) ||
+          worker.workerId !== worker.workerId.trim() || ids.has(worker.workerId) ||
           !["online", "draining", "offline"].includes(worker.availability) ||
           !Number.isSafeInteger(worker.activeJobs) || worker.activeJobs < 0) {
         throw new Error("Provisioning provider returned malformed or duplicate worker records.");
@@ -224,7 +224,7 @@ function validateApplyRequest(request: WorkerCapacityApplyRequest): void {
 
 function validateReturnedIds(ids: readonly string[], expectedCount: number): void {
   if (!Array.isArray(ids) || ids.length !== expectedCount ||
-      ids.some((id) => typeof id !== "string" || !id.trim()) ||
+      ids.some((id) => typeof id !== "string" || !id.trim() || id !== id.trim()) ||
       new Set(ids).size !== ids.length) {
     throw new Error("Provisioning provider returned an invalid or incomplete worker ID set.");
   }
