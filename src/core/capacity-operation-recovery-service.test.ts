@@ -67,6 +67,25 @@ describe("CapacityOperationRecoveryService", () => {
     expect(fleet.provision).not.toHaveBeenCalled();
   });
 
+  it("reconciles only the oldest operation in each pass", async () => {
+    const store = new InMemoryCapacityOperationStore();
+    await store.create(record({ operationId: "op-oldest", createdAt: 1, updatedAt: 1 }));
+    await store.create(record({
+      operationId: "op-newer", createdAt: 2, updatedAt: 2,
+      changedWorkerIds: ["worker-c"], desiredWorkers: 3
+    }));
+    const fleet = provider([worker("worker-a"), worker("worker-b")]);
+    const service = new CapacityOperationRecoveryService({
+      scopeId: "fleet-a", store, provider: fleet, lock: new InMemoryWorkerCapacityLock()
+    });
+
+    const result = await service.recover(100);
+    expect(result.map((item) => item.operationId)).toEqual(["op-oldest"]);
+    expect(await store.get("fleet-a", "op-oldest")).toMatchObject({ phase: "applied" });
+    expect(await store.get("fleet-a", "op-newer")).toMatchObject({ phase: "provisioning", revision: 0 });
+    expect(fleet.listWorkers).toHaveBeenCalledTimes(1);
+  });
+
   it("does not fetch provider inventory when there is no pending journal work", async () => {
     const store = new InMemoryCapacityOperationStore();
     const fleet = provider([]);
