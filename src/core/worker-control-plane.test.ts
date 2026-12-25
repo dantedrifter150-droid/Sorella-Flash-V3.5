@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import { WorkerControlPlane } from "./worker-control-plane.js";
+
+const payload = {
+  projectId: "project-1", revision: 3,
+  files: [{ path: "package.json", content: JSON.stringify({ scripts: { build: "vite build" } }) }],
+  limits: { timeoutMs: 60_000, memoryMb: 1024, cpuCount: 1, maxOutputBytes: 10_000 }
+};
+
+describe("WorkerControlPlane", () => {
+  it("queues idempotently and assigns jobs only to fresh online workers within capacity", async () => {
+    let now = 1_000;
+    const plane = new WorkerControlPlane({ now: () => now, heartbeatTimeoutMs: 5_000, leaseDurationMs: 10_000 });
+    await plane.registerWorker({ workerId: "worker-a", maxConcurrentJobs: 1 });
+    const first = await plane.enqueue(payload, "request-1");
+    const duplicate = await plane.enqueue(payload, "request-1");
+    expect(duplicate.id).toBe(first.id);
+    const lease = await plane.claimNext("worker-a");
+    expect(lease?.jobId).toBe(first.id);
+    expect(await plane.claimNext("worker-a")).toBeNull();
+    now += 1;
+    await plane.heartbeat("worker-a", [first.id]);
+    expect((await plane.listWorkers())[0]?.activeJobs).toBe(1);
+  });
+
+  it("rejects a worker reporting jobs it does not own", async () => {
+    const plane = new WorkerControlPlane();
+    await plane.registerWorker({ workerId: "worker-a", maxConcurrentJobs: 1 });
+    await expect(plane.heartbeat("worker-a", ["forged-job"])).rejects.toThrow("does not match");
+  });
+
+  it("rejects stale lease tokens and allows the owning worker to complete", async () => {
+    const plane = new WorkerControlPlane();
+    await plane.registerWorker({ workerId: "worker-a", maxConcurrentJobs: 1 });
+    const job = await plane.enqueue(payload, "request-2");
+    const lease = await plane.claimNext("worker-a");
+    expect(lease).not.toBeNull();
+    await expect(plane.complete("worker-a", job.id, "wrong-token", { exitCode: 0, stdout: "", stderr: "", durationMs: 1 }))
+      .rejects.toThrow("lease is invalid");
+    const completed = await plane.complete("worker-a", job.id, lease!.leaseToken, { exitCode: 0, stdout: "ok", stderr: "", durationMs: 12 });
+    expect(completed.status).toBe("completed");
+    expect((await plane.queueStats()).completed).toBe(1);
+  });
+
+  it("retries failures within the attempt budget and then marks the job failed", async () => {
+    const plane = new WorkerControlPlane({ maxAttempts: 2 });
+    await plane.registerWorker({ workerId: "worker-a", maxConcurrentJobs: 1 });
+    const job = await plane.enqueue(payload, "request-3");
+    const first = await plane.claimNext("worker-a");
+    const retry = await plane.fail("worker-a", job.id, first!.leaseToken, "build crashed");
+    expect(retry.status).toBe("queued");
+    const second = await plane.claimNext("worker-a");
+    const failed = await plane.fail("worker-a", job.id, second!.leaseToken, "build crashed again");
+    expect(failed.status).toBe("failed");
+  });
+
+  it("expires leases, marks stale workers offline, and rejects late completion", async () => {
+    let now = 10_000;
+    const plane = new WorkerControlPlane({ now: () => now, heartbeatTimeoutMs: 100, leaseDurationMs: 50, maxAttempts: 2 });
+    await plane.registerWorker({ workerId: "worker-a", maxConcurrentJobs: 1 });
+    const job = await plane.enqueue(payload, "request-4");
+    const lease = await plane.claimNext("worker-a");
+    now += 60;
+    expect(await plane.expireLeases()).toEqual({ requeued: 1, failed: 0, offlineWorkers: 0 });
+    await expect(plane.complete("worker-a", job.id, lease!.leaseToken, { exitCode: 0, stdout: "", stderr: "", durationMs: 1 }))
+      .rejects.toThrow("lease is invalid");
+    now += 50;
+    expect(await plane.expireLeases()).toEqual({ requeued: 0, failed: 0, offlineWorkers: 1 });
+    expect((await plane.queueStats()).onlineWorkers).toBe(0);
+  });
+
+  it("enforces worker concurrency and queue capacity", async () => {
+    const plane = new WorkerControlPlane({ maxQueueDepth: 1 });
+    await plane.registerWorker({ workerId: "worker-a", maxConcurrentJobs: 1 });
+    await plane.enqueue(payload, "request-5");
+    await expect(plane.enqueue(payload, "request-6")).rejects.toThrow("queue is full");
+    await plane.claimNext("worker-a");
+    expect(await plane.claimNext("worker-a")).toBeNull();
+  });
+
+  it("supports draining workers without assigning new work", async () => {
+    const plane = new WorkerControlPlane();
+    await plane.registerWorker({ workerId: "worker-a", maxConcurrentJobs: 1 });
+    await plane.enqueue(payload, "request-7");
+    await plane.setWorkerAvailability("worker-a", "draining");
+    expect(await plane.claimNext("worker-a")).toBeNull();
+  });
+});
