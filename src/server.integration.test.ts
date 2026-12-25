@@ -169,6 +169,8 @@ describe("Sorella local application integration", () => {
       })
     });
     expect(applied.status).toBe(200);
+    const appliedBody = await applied.json() as { applicationId: string };
+    expect(appliedBody.applicationId).toBeTruthy();
 
     const project = await fetch(`${baseUrl}/v1/projects/${projectId}`, {
       headers: { authorization: `Bearer ${token}` }
@@ -179,6 +181,21 @@ describe("Sorella local application integration", () => {
     };
     expect(projectBody.project.revision).toBe(2);
     expect(projectBody.project.files[0]?.content).toContain("Built by Sorella");
+
+    const rolledBack = await fetch(`${baseUrl}/v1/applications/${appliedBody.applicationId}/rollback`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({ expectedCurrentRevision: 2 })
+    });
+    expect(rolledBack.status).toBe(200);
+    const rollbackBody = await rolledBack.json() as {
+      workspace: { revision: number; files: Array<{ path: string; content: string }> };
+    };
+    expect(rollbackBody.workspace.revision).toBe(3);
+    expect(rollbackBody.workspace.files[0]?.content).toBe("<h1>Original</h1>");
     expect(completionCount).toBe(2);
   }, 15_000);
 });
