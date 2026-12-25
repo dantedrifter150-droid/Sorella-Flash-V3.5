@@ -13,7 +13,7 @@ Sorella-Flash-V3.5 is the provider-agnostic orchestration core for the Sorella w
 - **Reliability:** failure recovery, circuit breaking, load protection, and worker lease/maintenance logic.
 - **Adaptive capacity:** predictive scale-up and conservative scale-down policies, durable state, provider-neutral capacity actuation, operation journaling, crash recovery, and evidence-checked operator reconciliation.
 
-See [Adaptive worker capacity](docs/ADAPTIVE_CAPACITY.md) for capacity lifecycle details and safety boundaries. See [Production readiness](docs/PRODUCTION_READINESS.md) for deployment gates that remain before production use.
+See [Adaptive worker capacity](docs/ADAPTIVE_CAPACITY.md) for capacity lifecycle details and safety boundaries. See [Production readiness](docs/PRODUCTION_READINESS.md) for deployment gates that remain before production use. See the [Integrated repository audit](docs/INTEGRATED_REPOSITORY_AUDIT.md) for the latest repository-level verification and remaining release blockers.
 
 ## Requirements
 
