@@ -76,8 +76,8 @@ describe("SorellaWorkerAgent", () => {
       networkAccess: "disabled", secrets: []
     }));
     expect(calls[0]?.authorization).toBe("Bearer short-lived-secret");
-    expect(calls[1]?.body).toMatchObject({ leaseToken: "lease-secret", result: { exitCode: 0 } });
-    expect(calls[1]?.url).toContain("/jobs/job-1/complete");
+    const completion = calls.find((call) => call.url.includes("/jobs/job-1/complete"));
+    expect(completion?.body).toMatchObject({ leaseToken: "lease-secret", result: { exitCode: 0 } });
   });
 
   it("does not invoke the runner when the queue is empty", async () => {
@@ -110,7 +110,7 @@ describe("SorellaWorkerAgent", () => {
       if (url.endsWith("/claim")) return response({ lease });
       if (url.endsWith("/heartbeat")) {
         heartbeatCalls += 1;
-        return heartbeatPending;
+        return heartbeatCalls === 1 ? response({ worker: {} }) : heartbeatPending;
       }
       if (url.endsWith("/complete")) completeCalled = true;
       if (url.endsWith("/fail")) failCalled = true;
@@ -125,7 +125,7 @@ describe("SorellaWorkerAgent", () => {
       pollIntervalMs: 100, heartbeatIntervalMs: 100, requestTimeoutMs: 1_000
     });
     const execution = agent.runOnce();
-    await vi.waitFor(() => expect(heartbeatCalls).toBe(1));
+    await vi.waitFor(() => expect(heartbeatCalls).toBe(2));
     finishRunner({ exitCode: 0, stdout: "built", stderr: "", durationMs: 25 });
     await Promise.resolve();
     expect(completeCalled).toBe(false);
