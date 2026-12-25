@@ -1,5 +1,6 @@
 import type { BuildRunnerRequest, BuildRunnerResult, IsolatedBuildRunner } from "./build-verification.js";
 import type { BuildJobPayload, WorkerLease } from "./worker-control-plane.js";
+import type { WorkerLoadSnapshot } from "./worker-load-protection.js";
 
 export interface WorkerFetchResponse {
   ok: boolean;
@@ -25,6 +26,8 @@ export interface WorkerAgentOptions {
   errorBackoffMaxMs?: number;
   random?: () => number;
   onEvent?: (event: WorkerAgentEvent) => void;
+  /** Optional trusted host telemetry sampled at heartbeat time. */
+  getLoad?: () => WorkerLoadSnapshot;
 }
 export type WorkerAgentEvent =
   | { type: "idle" }
@@ -144,7 +147,9 @@ export class SorellaWorkerAgent {
     let heartbeatInFlight: Promise<void> | null = null;
     const heartbeat = setInterval(() => {
       if (heartbeatInFlight) return;
-      heartbeatInFlight = this.request("/v1/worker/heartbeat", { activeJobIds: [lease.jobId] })
+      heartbeatInFlight = this.request("/v1/worker/heartbeat", {
+        activeJobIds: [lease.jobId], ...(this.options.getLoad ? { load: this.options.getLoad() } : {})
+      })
         .then(() => undefined)
         .catch((error: unknown) => {
           heartbeatFailure = error instanceof Error ? error : new Error("Worker heartbeat failed.");
