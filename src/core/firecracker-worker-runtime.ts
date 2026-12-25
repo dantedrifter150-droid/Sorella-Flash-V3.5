@@ -60,17 +60,29 @@ export class FirecrackerSandboxRuntime implements SandboxRuntime {
       hostMounts: [], hostEnvironment: "none", uid: 1000,
       diskLimitMb: DISK_LIMIT_MB, processLimit: PROCESS_LIMIT, limits: { ...policy.limits }
     });
-    if (!lease.sessionId.trim() || !lease.workerId.trim()) {
-      if (lease.sessionId.trim()) {
-        try { await this.controlPlane.quarantineMicroVm(lease, "Worker returned an incomplete microVM lease."); }
-        catch (error) { throw new FirecrackerRuntimeError("Invalid lease quarantine failed.", { cause: error }); }
+    // Treat the control-plane response as untrusted runtime data despite its TypeScript type.
+    const leaseObject = typeof lease === "object" && lease !== null;
+    const sessionId = leaseObject && typeof lease.sessionId === "string" ? lease.sessionId.trim() : "";
+    const workerId = leaseObject && typeof lease.workerId === "string" ? lease.workerId.trim() : "";
+    if (!sessionId || !workerId) {
+      // Quarantine only when both identifiers have the expected shape; never pass malformed
+      // identifiers back into the control plane and risk targeting an unrelated worker.
+      if (sessionId && leaseObject && typeof lease.workerId === "string") {
+        try {
+          await this.controlPlane.quarantineMicroVm(
+            { sessionId, workerId: lease.workerId },
+            "Worker returned an incomplete microVM lease."
+          );
+        } catch (error) {
+          throw new FirecrackerRuntimeError("Invalid lease quarantine failed.", { cause: error });
+        }
       }
       throw new FirecrackerRuntimeError("Worker returned an incomplete microVM lease.");
     }
     // A duplicate ID may belong to an existing active session; never quarantine it here.
-    if (this.leases.has(lease.sessionId)) throw new FirecrackerRuntimeError("Worker returned a duplicate microVM session ID.");
-    this.leases.set(lease.sessionId, { workerId: lease.workerId, state: "active" });
-    return { id: lease.sessionId };
+    if (this.leases.has(sessionId)) throw new FirecrackerRuntimeError("Worker returned a duplicate microVM session ID.");
+    this.leases.set(sessionId, { workerId, state: "active" });
+    return { id: sessionId };
   }
 
   async writeFiles(session: SandboxSession, files: BuildRunnerRequest["files"]): Promise<void> {
