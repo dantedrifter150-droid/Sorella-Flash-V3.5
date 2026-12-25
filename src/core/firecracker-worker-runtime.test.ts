@@ -53,7 +53,7 @@ describe("FirecrackerSandboxRuntime", () => {
     const runtime = new FirecrackerSandboxRuntime(control);
     const session = await runtime.create(policy);
     await runtime.prepareDependencies(session);
-    expect(control.prepareDependencies).toHaveBeenCalledWith("vm-1", { mode: "preloaded-cache-only", network: "none" });
+    expect(control.prepareDependencies).toHaveBeenCalledWith({ sessionId: "vm-1", workerId: "worker-1" }, { mode: "preloaded-cache-only", network: "none" });
     await runtime.destroy(session);
     await expect(runtime.prepareDependencies(session)).rejects.toThrow("Unknown, expired, or closing");
   });
