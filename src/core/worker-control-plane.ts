@@ -126,6 +126,9 @@ export class WorkerControlPlane {
   async setWorkerAvailability(workerIdInput: string, availability: WorkerAvailability): Promise<WorkerRecord> {
     return this.exclusive(() => {
       const worker = this.requireWorker(workerIdInput);
+      if (availability === "offline" && worker.activeJobs > 0) {
+        throw new WorkerControlPlaneError("Workers cannot go offline while active jobs remain.", "WORKER_HAS_ACTIVE_JOBS");
+      }
       worker.availability = availability;
       worker.lastHeartbeatAt = this.now();
       return clone(worker);
