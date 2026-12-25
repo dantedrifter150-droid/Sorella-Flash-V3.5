@@ -23,6 +23,25 @@ describe("WorkerControlPlane", () => {
     expect((await plane.listWorkers())[0]?.activeJobs).toBe(1);
   });
 
+  it("sheds new work at high CPU or memory and resumes after a healthy heartbeat", async () => {
+    const plane = new WorkerControlPlane();
+    await plane.registerWorker({ workerId: "worker-load", maxConcurrentJobs: 2 });
+    await plane.enqueue(payload, "load-first");
+    await plane.enqueue(payload, "load-second");
+    await plane.heartbeat("worker-load", [], { cpuPercent: 95, memoryPercent: 40 });
+    expect(await plane.claimNext("worker-load")).toBeNull();
+    expect((await plane.listWorkers())[0]).toMatchObject({ overloaded: true, load: { cpuPercent: 95, memoryPercent: 40 } });
+    await plane.heartbeat("worker-load", [], { cpuPercent: 35, memoryPercent: 50 });
+    expect((await plane.claimNext("worker-load"))?.jobId).toBeDefined();
+  });
+
+  it("rejects invalid resource telemetry without changing worker state", async () => {
+    const plane = new WorkerControlPlane();
+    await plane.registerWorker({ workerId: "worker-load-invalid", maxConcurrentJobs: 1 });
+    await expect(plane.heartbeat("worker-load-invalid", [], { cpuPercent: 101, memoryPercent: 10 })).rejects.toThrow();
+    expect((await plane.listWorkers())[0]?.overloaded).toBeUndefined();
+  });
+
   it("rejects a worker reporting jobs it does not own", async () => {
     const plane = new WorkerControlPlane();
     await plane.registerWorker({ workerId: "worker-a", maxConcurrentJobs: 1 });
