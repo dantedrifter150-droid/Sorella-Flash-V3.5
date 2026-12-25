@@ -155,13 +155,43 @@ export class SorellaWorkerAgent {
   }
 
   async run(signal: AbortSignal): Promise<void> {
-    while (!signal.aborted) {
-      try {
-        const worked = await this.runOnce();
-        if (!worked && !signal.aborted) await delay(this.pollIntervalMs, signal);
-      } catch (error) {
-        this.options.onEvent?.({ type: "error", message: error instanceof Error ? error.message : "Worker loop failed." });
-        if (!signal.aborted) await delay(this.pollIntervalMs, signal);
+    let drainRequest: Promise<void> | null = null;
+    const report = (error: unknown) => {
+      this.options.onEvent?.({
+        type: "error",
+        message: error instanceof Error ? error.message : "Worker lifecycle request failed."
+      });
+    };
+    const requestDrain = (): Promise<void> => {
+      if (!drainRequest) {
+        drainRequest = this.request("/v1/worker/availability", { availability: "draining" })
+          .then(() => undefined);
+      }
+      return drainRequest;
+    };
+    const onAbort = () => { void requestDrain().catch(report); };
+
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      while (!signal.aborted) {
+        try {
+          const worked = await this.runOnce();
+          if (!worked && !signal.aborted) await delay(this.pollIntervalMs, signal);
+        } catch (error) {
+          this.options.onEvent?.({ type: "error", message: error instanceof Error ? error.message : "Worker loop failed." });
+          if (!signal.aborted) await delay(this.pollIntervalMs, signal);
+        }
+      }
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      if (signal.aborted) {
+        // Drain immediately on shutdown, finish any in-flight runOnce, then mark offline.
+        try { await requestDrain(); } catch (error) { report(error); }
+        try {
+          await this.request("/v1/worker/availability", { availability: "offline" });
+        } catch (error) { report(error); }
       }
     }
   }
