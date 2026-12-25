@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "npm run build && vitest run",
     "build": "tsc",
     "start": "node --env-file-if-exists=.env dist/server.js"
   },
