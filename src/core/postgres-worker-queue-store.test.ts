@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import { PostgresWorkerQueueStore, type SqlConnection, type SqlPool, type SqlResult } from "./postgres-worker-queue-store.js";
+
+class FakeConnection implements SqlConnection {
+  readonly statements: Array<{ sql: string; values: readonly unknown[] }> = [];
+  released = false;
+  constructor(private readonly respond: (sql: string, values: readonly unknown[]) => SqlResult<unknown>) {}
+  async query<Row = Record<string, unknown>>(sql: string, values: readonly unknown[] = []): Promise<SqlResult<Row>> {
+    this.statements.push({ sql, values });
+    return this.respond(sql, values) as SqlResult<Row>;
+  }
+  release(): void { this.released = true; }
+}
+class FakePool implements SqlPool {
+  last!: FakeConnection;
+  constructor(private readonly respond: (sql: string, values: readonly unknown[]) => SqlResult<unknown>) {}
+  async connect(): Promise<SqlConnection> { this.last = new FakeConnection(this.respond); return this.last; }
+}
+const empty = (): SqlResult<never> => ({ rows: [], rowCount: 0 });
+const workerRow = {
+  worker_id: "worker-1", max_concurrent_jobs: 2, labels: [], availability: "online",
+  active_jobs: 0, last_heartbeat_ms: Date.now(), registered_ms: Date.now(), heartbeat_fresh: true
+};
+const jobRow = {
+  job_id: "job-1", idempotency_key: "request-1",
+  payload: { projectId: "project-1", revision: 3, files: [], limits: { timeoutMs: 60_000, memoryMb: 512, cpuCount: 1, maxOutputBytes: 10_000 } },
+  status: "running", attempts: 1, max_attempts: 2, created_at: new Date(), updated_at: new Date(),
+  worker_id: "worker-1", lease_token: "lease-1", lease_expires_at: new Date(Date.now() + 90_000),
+  result: null, error_message: null
+};
+
+describe("PostgresWorkerQueueStore", () => {
+  it("claims a job inside a transaction using database row locks and a lease", async () => {
+    const pool = new FakePool((sql) => {
+      if (sql.includes("FROM sorella_workers WHERE worker_id")) return { rows: [workerRow], rowCount: 1 };
+      if (sql.includes("FROM sorella_build_jobs") && sql.includes("status = 'queued'")) return { rows: [{ ...jobRow, status: "queued" }], rowCount: 1 };
+      if (sql.includes("UPDATE sorella_build_jobs") && sql.includes("RETURNING")) return { rows: [jobRow], rowCount: 1 };
+      return empty();
+    });
+    const store = new PostgresWorkerQueueStore(pool);
+    const lease = await store.claimNext("worker-1", 90_000);
+    expect(lease?.jobId).toBe("job-1");
+    expect(lease?.leaseToken).toBe("lease-1");
+    expect(pool.last.statements[0].sql).toBe("BEGIN");
+    expect(pool.last.statements.some((q) => q.sql.includes("LIMIT 1 FOR UPDATE SKIP LOCKED"))).toBe(true);
+    expect(pool.last.statements.at(-1)?.sql).toBe("COMMIT");
+    expect(pool.last.released).toBe(true);
+  });
+
+  it("rolls back a heartbeat that reports a different active lease set", async () => {
+    const pool = new FakePool((sql) => {
+      if (sql.includes("SELECT job_id FROM sorella_build_jobs")) return { rows: [{ job_id: "job-1" }], rowCount: 1 };
+      return empty();
+    });
+    const store = new PostgresWorkerQueueStore(pool);
+    await expect(store.heartbeat("worker-1", [], 90_000)).rejects.toThrow("does not match active leases");
+    expect(pool.last.statements.at(-1)?.sql).toBe("ROLLBACK");
+    expect(pool.last.released).toBe(true);
+  });
+
+  it("uses bound parameters for idempotent enqueue instead of interpolating payload data", async () => {
+    const pool = new FakePool((_sql) => ({ rows: [jobRow], rowCount: 1 }));
+    const store = new PostgresWorkerQueueStore(pool);
+    await store.enqueue(jobRow.payload, "request-1");
+    const insert = pool.last.statements.find((q) => q.sql.includes("INSERT INTO sorella_build_jobs"));
+    expect(insert?.sql).toContain("ON CONFLICT (idempotency_key)");
+    expect(insert?.values[1]).toBe("request-1");
+    expect(insert?.sql).not.toContain("request-1");
+  });
+});
