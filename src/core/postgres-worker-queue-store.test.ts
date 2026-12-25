@@ -49,8 +49,8 @@ describe("PostgresWorkerQueueStore", () => {
 
   it("rolls back a heartbeat that reports a different active lease set", async () => {
     const pool = new FakePool((sql) => {
-      if (sql.includes("FROM sorella_workers")) return { rows: [{ worker_id: "worker-1" }], rowCount: 1 };
-      if (sql.includes("SELECT job_id FROM sorella_build_jobs")) return { rows: [{ job_id: "job-1" }], rowCount: 1 };
+      if (sql.includes("FROM sorella_workers")) return { rows: [{ worker_id: "worker-1", availability: "online", stale: false }], rowCount: 1 };
+      if (sql.includes("SELECT job_id, (lease_expires_at")) return { rows: [{ job_id: "job-1", lease_valid: true }], rowCount: 1 };
       return empty();
     });
     const store = new PostgresWorkerQueueStore(pool);
