@@ -1,0 +1,187 @@
+import type { BuildRunnerRequest, BuildRunnerResult, IsolatedBuildRunner } from "./build-verification.js";
+import type { BuildJobPayload, WorkerLease } from "./worker-control-plane.js";
+
+export interface WorkerFetchResponse {
+  ok: boolean;
+  status: number;
+  json(): Promise<unknown>;
+}
+export type WorkerFetch = (url: string, init: {
+  method: "POST";
+  headers: Record<string, string>;
+  body: string;
+  signal?: AbortSignal;
+}) => Promise<WorkerFetchResponse>;
+
+export interface WorkerAgentOptions {
+  baseUrl: string;
+  workerId: string;
+  credential: () => Promise<string> | string;
+  fetch: WorkerFetch;
+  runner: IsolatedBuildRunner;
+  pollIntervalMs?: number;
+  heartbeatIntervalMs?: number;
+  requestTimeoutMs?: number;
+  onEvent?: (event: WorkerAgentEvent) => void;
+}
+export type WorkerAgentEvent =
+  | { type: "idle" }
+  | { type: "claimed"; jobId: string; attempt: number }
+  | { type: "completed"; jobId: string; exitCode: number }
+  | { type: "failed"; jobId: string; reason: string }
+  | { type: "error"; message: string };
+
+export class WorkerAgentError extends Error {
+  constructor(message: string, options?: ErrorOptions) { super(message, options); this.name = "WorkerAgentError"; }
+}
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function validatePayload(value: unknown): BuildJobPayload {
+  if (!isObject(value) || typeof value.projectId !== "string" || !value.projectId.trim() ||
+      !Number.isSafeInteger(value.revision) || (value.revision as number) < 0 ||
+      !Array.isArray(value.files) || !isObject(value.limits)) {
+    throw new WorkerAgentError("Claimed job payload is malformed.");
+  }
+  const limits = value.limits;
+  for (const key of ["timeoutMs", "memoryMb", "cpuCount", "maxOutputBytes"]) {
+    if (!Number.isSafeInteger(limits[key]) || (limits[key] as number) <= 0) throw new WorkerAgentError("Claimed job limits are malformed.");
+  }
+  for (const file of value.files) {
+    if (!isObject(file) || typeof file.path !== "string" || typeof file.content !== "string") {
+      throw new WorkerAgentError("Claimed job contains a malformed project file.");
+    }
+  }
+  return value as unknown as BuildJobPayload;
+}
+function validateLease(value: unknown): WorkerLease | null {
+  if (!isObject(value) || value.lease === null) return null;
+  if (!isObject(value.lease) || typeof value.lease.jobId !== "string" ||
+      typeof value.lease.leaseToken !== "string" || !value.lease.leaseToken ||
+      !Number.isFinite(value.lease.expiresAt) || !Number.isSafeInteger(value.lease.attempt)) {
+    throw new WorkerAgentError("Worker API returned a malformed lease.");
+  }
+  return {
+    jobId: value.lease.jobId,
+    leaseToken: value.lease.leaseToken,
+    expiresAt: value.lease.expiresAt as number,
+    attempt: value.lease.attempt as number,
+    payload: validatePayload(value.lease.payload)
+  };
+}
+
+/**
+ * One-job-at-a-time worker process. The host supplies an isolated runner and trusted
+ * credential source; this class never executes project code on the worker host itself.
+ */
+export class SorellaWorkerAgent {
+  private readonly baseUrl: string;
+  private readonly pollIntervalMs: number;
+  private readonly heartbeatIntervalMs: number;
+  private readonly requestTimeoutMs: number;
+  private activeJobId: string | null = null;
+
+  constructor(private readonly options: WorkerAgentOptions) {
+    const parsed = new URL(options.baseUrl);
+    if (parsed.protocol !== "https:" && parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1" && parsed.hostname !== "[::1]") {
+      throw new WorkerAgentError("Worker API must use HTTPS outside localhost.");
+    }
+    this.baseUrl = parsed.toString().replace(/\/$/, "");
+    this.pollIntervalMs = options.pollIntervalMs ?? 2_000;
+    this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 20_000;
+    this.requestTimeoutMs = options.requestTimeoutMs ?? 15_000;
+    for (const value of [this.pollIntervalMs, this.heartbeatIntervalMs, this.requestTimeoutMs]) {
+      if (!Number.isSafeInteger(value) || value < 100 || value > 300_000) throw new WorkerAgentError("Worker agent timing options are outside safe bounds.");
+    }
+    if (!options.workerId.trim() || options.workerId.length > 200) throw new WorkerAgentError("Worker ID is invalid.");
+  }
+
+  async runOnce(): Promise<boolean> {
+    const response = await this.request("/v1/worker/claim", {});
+    const lease = validateLease(response);
+    if (!lease) {
+      this.options.onEvent?.({ type: "idle" });
+      return false;
+    }
+    this.activeJobId = lease.jobId;
+    this.options.onEvent?.({ type: "claimed", jobId: lease.jobId, attempt: lease.attempt });
+    let heartbeatFailure: Error | null = null;
+    const heartbeat = setInterval(() => {
+      void this.request("/v1/worker/heartbeat", { activeJobIds: [lease.jobId] })
+        .catch((error: unknown) => { heartbeatFailure = error instanceof Error ? error : new Error("Worker heartbeat failed."); });
+    }, this.heartbeatIntervalMs);
+    try {
+      const request: BuildRunnerRequest = {
+        projectId: lease.payload.projectId,
+        revision: lease.payload.revision,
+        files: lease.payload.files.map((file) => ({ ...file })),
+        command: ["npm", "run", "build"],
+        networkAccess: "disabled",
+        secrets: [],
+        limits: { ...lease.payload.limits }
+      };
+      const result = await this.options.runner.run(request);
+      if (heartbeatFailure) throw new WorkerAgentError("Worker lost its heartbeat while executing the build.", { cause: heartbeatFailure });
+      await this.request(`/v1/worker/jobs/${encodeURIComponent(lease.jobId)}/complete`, {
+        leaseToken: lease.leaseToken, result
+      });
+      this.options.onEvent?.({ type: "completed", jobId: lease.jobId, exitCode: result.exitCode });
+      return true;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "Build execution failed.";
+      try {
+        await this.request(`/v1/worker/jobs/${encodeURIComponent(lease.jobId)}/fail`, {
+          leaseToken: lease.leaseToken, error: reason.slice(0, 2_000)
+        });
+      } catch {
+        // Lease expiry recovery on the control plane is the fallback if reporting fails.
+      }
+      this.options.onEvent?.({ type: "failed", jobId: lease.jobId, reason });
+      return true;
+    } finally {
+      clearInterval(heartbeat);
+      this.activeJobId = null;
+    }
+  }
+
+  async run(signal: AbortSignal): Promise<void> {
+    while (!signal.aborted) {
+      try {
+        const worked = await this.runOnce();
+        if (!worked && !signal.aborted) await delay(this.pollIntervalMs, signal);
+      } catch (error) {
+        this.options.onEvent?.({ type: "error", message: error instanceof Error ? error.message : "Worker loop failed." });
+        if (!signal.aborted) await delay(this.pollIntervalMs, signal);
+      }
+    }
+  }
+
+  private async request(path: string, body: Record<string, unknown>): Promise<unknown> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+    try {
+      const token = await this.options.credential();
+      if (!token.trim() || token.length > 8_192) throw new WorkerAgentError("Worker credential is missing or invalid.");
+      const response = await this.options.fetch(this.baseUrl + path, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: controller.signal
+      });
+      if (!response.ok) throw new WorkerAgentError(`Worker API request failed with status ${response.status}.`);
+      if (response.status === 204) return { lease: null };
+      return await response.json();
+    } catch (error) {
+      if (error instanceof WorkerAgentError) throw error;
+      throw new WorkerAgentError("Worker API communication failed.", { cause: error });
+    } finally { clearTimeout(timeout); }
+  }
+}
+function delay(milliseconds: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, milliseconds);
+    function done() { signal.removeEventListener("abort", abort); resolve(); }
+    function abort() { clearTimeout(timer); done(); }
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
