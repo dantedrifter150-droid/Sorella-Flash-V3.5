@@ -60,3 +60,27 @@ evaluation timestamp, and retry count. The caller remains responsible for
 supplying fresh samples, validating current worker inventory, applying
 operator/automation approval policy, and executing worker lifecycle operations.
 A persisted recommendation is not proof that capacity has changed.
+
+## Infrastructure execution boundary
+
+`WorkerCapacityActuator` applies an approved adaptive-capacity result through a
+provider-neutral `WorkerProvisioningProvider` contract. It verifies that fresh
+provider inventory matches the evaluation before making changes, checks configured
+minimum and maximum capacity, and verifies the resulting inventory after each
+operation.
+
+Scale-up requests carry a stable operation idempotency key and must return the
+exact set of new worker IDs. Scale-down selects only idle online workers, requests
+drain, re-reads inventory, and refuses termination unless every selected worker
+is confirmed draining with zero active jobs. It then verifies that termination
+actually reduced inventory to the target.
+
+The provider implementation is responsible for durable idempotency across
+process restarts, enforcing CPU/memory/disk/process limits at the host, securing
+worker registration credentials, and implementing safe drain/termination. A
+Firecracker deployment should implement this contract on dedicated Linux hosts
+with KVM, jailer/seccomp, read-only root filesystems, ephemeral workspaces, and
+network isolation. The repository contains the contract and actuator, not a
+deployed cloud provider or a live Firecracker host controller. Do not enable
+automatic capacity changes until a real provider adapter and its integration
+tests are deployed.
