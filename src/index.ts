@@ -19,3 +19,5 @@ export * from "./core/postgres-worker-queue-store.js";
 export * from "./core/postgres-worker-control-plane.js";
 
 export * from "./core/worker-http-handler.js";
+
+export * from "./core/worker-agent.js";
