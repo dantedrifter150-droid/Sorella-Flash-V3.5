@@ -54,11 +54,11 @@ export class ChangeSetValidationError extends Error {
 
 /** Normalize repository-relative paths and reject traversal or ambiguous paths. */
 export function normalizeProjectPath(input: string): string {
-  if (!input || input.includes("\\0") || /[\\u0000-\\u001f\\u007f]/.test(input)) {
+  if (!input || input.includes("\0") || /[\\u0000-\\u001f\\u007f]/.test(input)) {
     throw new ChangeSetValidationError("File paths must be non-empty and contain no control characters.");
   }
 
-  const path = input.replaceAll("\\\\", "/");
+  const path = input.replaceAll("\\", "/");
   if (path.startsWith("/") || /^[a-zA-Z]:/.test(path)) {
     throw new ChangeSetValidationError(`Absolute file paths are not allowed: ${input}`);
   }
