@@ -13,7 +13,7 @@ export interface SqlPool {
 
 /** PostgreSQL-backed shared persistence. All state transitions use database transactions. */
 export class PostgresWorkerQueueStore {
-  constructor(private readonly pool: SqlPool) {}
+  constructor(readonly pool: SqlPool) {}
 
   async registerWorker(input: { workerId: string; maxConcurrentJobs: number; labels?: string[] }): Promise<WorkerRecord> {
     const result = await this.pool.connect();
@@ -120,6 +120,8 @@ export class PostgresWorkerQueueStore {
     const connection = await this.pool.connect();
     try {
       await connection.query("BEGIN");
+      const workerLock = await connection.query("SELECT worker_id FROM sorella_workers WHERE worker_id = $1 AND availability <> 'offline' FOR UPDATE", [workerId]);
+      if (workerLock.rowCount !== 1) throw new Error("Worker is missing or offline.");
       const owned = await connection.query<{ job_id: string }>(
         "SELECT job_id FROM sorella_build_jobs WHERE worker_id = $1 AND status = 'running' FOR UPDATE", [workerId]
       );
@@ -151,6 +153,8 @@ export class PostgresWorkerQueueStore {
     const connection = await this.pool.connect();
     try {
       await connection.query("BEGIN");
+      const workerLock = await connection.query("SELECT worker_id FROM sorella_workers WHERE worker_id = $1 FOR UPDATE", [input.workerId]);
+      if (workerLock.rowCount !== 1) throw new Error("Worker is not registered.");
       const selected = await connection.query<JobRow>(
         `SELECT * FROM sorella_build_jobs
          WHERE job_id = $1 AND worker_id = $2 AND lease_token = $3
