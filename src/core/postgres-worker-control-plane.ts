@@ -76,7 +76,7 @@ export class PostgresWorkerControlPlane {
     try {
       await connection.query("BEGIN");
       const stale = await connection.query<{ worker_id: string }>(
-        `UPDATE sorella_workers SET availability = 'offline'
+        `UPDATE sorella_workers SET availability = 'offline', offline_reason = 'heartbeat-timeout'
          WHERE availability <> 'offline'
            AND last_heartbeat_at <= clock_timestamp() - ($1::bigint * interval '1 millisecond')
          RETURNING worker_id`, [this.heartbeatTimeoutMs]
@@ -141,7 +141,7 @@ export class PostgresWorkerControlPlane {
     try {
       const result = await connection.query<WorkerRow>(
         `SELECT worker_id, max_concurrent_jobs, labels, availability, active_jobs,
-         consecutive_failures, circuit_open_until, circuit_probe_active,
+         consecutive_failures, circuit_open_until, circuit_probe_active, offline_reason,
          extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
          extract(epoch from registered_at) * 1000 AS registered_ms
          FROM sorella_workers ORDER BY worker_id`
