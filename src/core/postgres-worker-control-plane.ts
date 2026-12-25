@@ -62,17 +62,53 @@ export class PostgresWorkerControlPlane {
   async expireLeases(): Promise<{ requeued: number; failed: number; offlineWorkers: number }> {
     const connection = await this.pool.connect();
     try {
+      await connection.query("BEGIN");
       const stale = await connection.query<{ worker_id: string }>(
         `UPDATE sorella_workers SET availability = 'offline'
          WHERE availability <> 'offline'
            AND last_heartbeat_at <= clock_timestamp() - ($1::bigint * interval '1 millisecond')
          RETURNING worker_id`, [this.heartbeatTimeoutMs]
       );
-      const recovered = await this.store.recoverExpiredLeases();
-      return { ...recovered, offlineWorkers: stale.rowCount };
-    } finally {
-      connection.release();
-    }
+      const candidates = await connection.query<{ worker_id: string }>(
+        `SELECT DISTINCT worker_id FROM sorella_build_jobs
+         WHERE status = 'running' AND lease_expires_at <= clock_timestamp() AND worker_id IS NOT NULL
+         ORDER BY worker_id`
+      );
+      const workerIds = candidates.rows.map((row) => row.worker_id);
+      if (workerIds.length) {
+        await connection.query(
+          "SELECT worker_id FROM sorella_workers WHERE worker_id = ANY($1::text[]) ORDER BY worker_id FOR UPDATE",
+          [workerIds]
+        );
+      }
+      const expired = await connection.query<{
+        job_id: string; worker_id: string; attempts: number; max_attempts: number;
+      }>(
+        `SELECT job_id, worker_id, attempts, max_attempts FROM sorella_build_jobs
+         WHERE status = 'running' AND lease_expires_at <= clock_timestamp()
+         ORDER BY worker_id, job_id FOR UPDATE SKIP LOCKED`
+      );
+      let requeued = 0;
+      let failed = 0;
+      for (const job of expired.rows) {
+        const status = Number(job.attempts) < Number(job.max_attempts) ? "queued" : "failed";
+        await connection.query(
+          `UPDATE sorella_build_jobs SET status = $2, worker_id = NULL, lease_token = NULL,
+           lease_expires_at = NULL, error_message = 'Worker lease expired before completion.',
+           updated_at = clock_timestamp() WHERE job_id = $1`, [job.job_id, status]
+        );
+        await connection.query(
+          "UPDATE sorella_workers SET active_jobs = GREATEST(0, active_jobs - 1) WHERE worker_id = $1",
+          [job.worker_id]
+        );
+        if (status === "queued") requeued++; else failed++;
+      }
+      await connection.query("COMMIT");
+      return { requeued, failed, offlineWorkers: stale.rowCount };
+    } catch (error) {
+      try { await connection.query("ROLLBACK"); } catch { /* Preserve the original error. */ }
+      throw error;
+    } finally { connection.release(); }
   }
 
   async getJob(jobId: string): Promise<BuildJobRecord | null> {
