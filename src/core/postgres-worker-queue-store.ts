@@ -139,25 +139,39 @@ export class PostgresWorkerQueueStore {
     } finally { connection.release(); }
   }
 
-  async heartbeat(workerId: string, activeJobIds: string[], leaseDurationMs: number): Promise<void> {
+  async heartbeat(workerId: string, activeJobIds: string[], leaseDurationMs: number, heartbeatTimeoutMs = 30_000): Promise<void> {
     const connection = await this.pool.connect();
     try {
       await connection.query("BEGIN");
-      const workerLock = await connection.query("SELECT worker_id FROM sorella_workers WHERE worker_id = $1 AND availability <> 'offline' FOR UPDATE", [workerId]);
-      if (workerLock.rowCount !== 1) throw new Error("Worker is missing or offline.");
-      const owned = await connection.query<{ job_id: string }>(
-        "SELECT job_id FROM sorella_build_jobs WHERE worker_id = $1 AND status = 'running' FOR UPDATE", [workerId]
+      const workerLock = await connection.query<{ worker_id: string; availability: string; stale: boolean }>(
+        `SELECT worker_id, availability,
+           (last_heartbeat_at <= clock_timestamp() - ($2::bigint * interval '1 millisecond')) AS stale
+         FROM sorella_workers WHERE worker_id = $1 FOR UPDATE`, [workerId, heartbeatTimeoutMs]
       );
+      const workerRecord = workerLock.rows[0];
+      if (!workerRecord) throw new Error("Worker is not registered.");
+      const recovering = workerRecord.availability === "offline";
+      if (recovering && workerRecord.stale !== true) {
+        throw new Error("A manually offline worker must be explicitly re-enabled.");
+      }
+      const owned = await connection.query<{ job_id: string; lease_valid: boolean }>(
+        `SELECT job_id, (lease_expires_at > clock_timestamp()) AS lease_valid
+         FROM sorella_build_jobs WHERE worker_id = $1 AND status = 'running' FOR UPDATE`, [workerId]
+      );
+      if (owned.rows.some((row) => row.lease_valid !== true)) {
+        throw new Error("Worker recovery is blocked by an expired lease; run lease recovery first.");
+      }
       const expected = owned.rows.map((row) => row.job_id).sort();
       const reported = [...activeJobIds].sort();
       if (expected.length !== reported.length || expected.some((id, index) => id !== reported[index])) {
         throw new Error("Worker heartbeat does not match active leases.");
       }
       const worker = await connection.query(
-        "UPDATE sorella_workers SET last_heartbeat_at = clock_timestamp() WHERE worker_id = $1 AND availability <> 'offline'",
-        [workerId]
+        `UPDATE sorella_workers SET last_heartbeat_at = clock_timestamp(),
+           availability = CASE WHEN availability = 'offline' THEN 'online' ELSE availability END
+         WHERE worker_id = $1`, [workerId]
       );
-      if (worker.rowCount !== 1) throw new Error("Worker is missing or offline.");
+      if (worker.rowCount !== 1) throw new Error("Worker is not registered.");
       await connection.query(
         `UPDATE sorella_build_jobs SET lease_expires_at = clock_timestamp() + ($2::bigint * interval '1 millisecond')
          WHERE worker_id = $1 AND status = 'running'`, [workerId, leaseDurationMs]
