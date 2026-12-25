@@ -9,4 +9,5 @@ export * from "./core/project-workspace-store.js";
 export * from "./core/change-application.js";
 export * from "./core/build-pipeline.js";
 export * from "./core/build-api.js";
+export * from "./core/build-state-store.js";
 export * from "./core/http-handler.js";
