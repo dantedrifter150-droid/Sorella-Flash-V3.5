@@ -139,3 +139,94 @@ describe("authenticated worker HTTP handler", () => {
     expect(await response.text()).not.toContain("database password");
   });
 });
+
+
+describe("worker credential authority through the HTTP boundary", () => {
+  const signingSecret = "integration-test-secret-material-at-least-32-bytes";
+
+  async function startCredentialServer(
+    controlPlane: WorkerControlPlanePort,
+    isCredentialRevoked: (credentialId: string) => Promise<boolean>
+  ): Promise<{ base: string; token: string }> {
+    const { WorkerCredentialAuthority } = await import("./worker-credentials.js");
+    const authority = new WorkerCredentialAuthority(signingSecret, { isCredentialRevoked });
+    const token = authority.issue("worker-a");
+    const handler = createSorellaWorkerHttpHandler(controlPlane, {
+      authenticateWorker: (request) => authority.authenticate(request)
+    });
+    const server = createServer((request, response) => { void handler(request, response); });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Test server did not bind.");
+    return { base: `http://127.0.0.1:${address.port}`, token };
+  }
+
+  it("accepts a valid signed credential and uses its subject as the worker identity", async () => {
+    const cp = makeControlPlane();
+    const revocationLookup = vi.fn(async () => false);
+    const { base, token } = await startCredentialServer(cp, revocationLookup);
+    const response = await fetch(base + "/v1/worker/claim", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: "{}"
+    });
+
+    expect(response.status).toBe(200);
+    expect(cp.claimNext).toHaveBeenCalledWith("worker-a");
+    expect(revocationLookup).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a revoked signed credential before the control plane is reached", async () => {
+    const cp = makeControlPlane();
+    const revokedIds = new Set<string>();
+    const { base, token } = await startCredentialServer(cp, async (credentialId) => revokedIds.has(credentialId));
+    const { WorkerCredentialAuthority } = await import("./worker-credentials.js");
+    const authority = new WorkerCredentialAuthority(signingSecret);
+    const claims = authority.verify(token);
+    expect(claims).toEqual({ workerId: "worker-a" });
+
+    // Extract the credential ID only inside this test so the revocation callback
+    // can model the durable store's lookup result.
+    const payload = JSON.parse(Buffer.from(token.split(".")[2]!, "base64url").toString("utf8")) as { jti: string };
+    revokedIds.add(payload.jti);
+    const response = await fetch(base + "/v1/worker/claim", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: "{}"
+    });
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ error: { code: "WORKER_UNAUTHENTICATED" } });
+    expect(cp.claimNext).not.toHaveBeenCalled();
+  });
+
+  it("fails closed at the HTTP boundary when the revocation store is unavailable", async () => {
+    const cp = makeControlPlane();
+    const { base, token } = await startCredentialServer(cp, async () => {
+      throw new Error("database connection details must remain private");
+    });
+    const response = await fetch(base + "/v1/worker/claim", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: "{}"
+    });
+
+    expect(response.status).toBe(401);
+    expect(await response.text()).not.toContain("database connection details");
+    expect(cp.claimNext).not.toHaveBeenCalled();
+  });
+
+  it("rejects a credential presented for a different worker without accepting caller-supplied identity", async () => {
+    const cp = makeControlPlane();
+    const { base, token } = await startCredentialServer(cp, async () => false);
+    const response = await fetch(base + "/v1/worker/claim", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ workerId: "worker-victim" })
+    });
+
+    expect(response.status).toBe(400);
+    expect(cp.claimNext).not.toHaveBeenCalled();
+  });
+});
