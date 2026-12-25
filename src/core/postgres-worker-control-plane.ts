@@ -31,7 +31,7 @@ export class PostgresWorkerControlPlane {
     this.store = new PostgresWorkerQueueStore(pool);
   }
 
-  registerWorker(input: { workerId: string; maxConcurrentJobs: number; labels?: string[] }): Promise<WorkerRecord> {
+  async registerWorker(input: { workerId: string; maxConcurrentJobs: number; labels?: string[] }): Promise<WorkerRecord> {
     if (!input.workerId.trim() || !Number.isSafeInteger(input.maxConcurrentJobs) ||
         input.maxConcurrentJobs < 1 || input.maxConcurrentJobs > 8 ||
         (input.labels ?? []).some((label) => typeof label !== "string" || !label.trim() || label.length > 100)) {
