@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { classifyBuildFailure } from "./failure-recovery-policy.js";
 import { evaluateWorkerCircuit } from "./worker-circuit-breaker.js";
+import { evaluateWorkerLoad, type WorkerLoadSnapshot } from "./worker-load-protection.js";
 import type { BuildRunnerResult } from "./build-verification.js";
 import type { BuildJobPayload, BuildJobRecord, WorkerAvailability, WorkerLease, WorkerRecord } from "./worker-control-plane.js";
 
@@ -88,15 +89,18 @@ export class PostgresWorkerQueueStore {
       const workerResult = await connection.query<WorkerRow>(
         `SELECT worker_id, max_concurrent_jobs, labels, availability, active_jobs,
                 consecutive_failures, circuit_open_until, circuit_probe_active, offline_reason,
+                load_cpu_percent, load_memory_percent,
+                extract(epoch from load_reported_at) * 1000 AS load_reported_at_ms,
                 extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
                 extract(epoch from registered_at) * 1000 AS registered_ms,
                  (last_heartbeat_at > clock_timestamp() - ($2::bigint * interval '1 millisecond')) AS heartbeat_fresh
          FROM sorella_workers WHERE worker_id = $1 FOR UPDATE`, [workerId, heartbeatTimeoutMs]
       );
       const worker = workerResult.rows[0];
-      if (!worker || worker.availability !== "online" ||
-          worker.heartbeat_fresh !== true ||
-          Number(worker.active_jobs) >= Number(worker.max_concurrent_jobs)) {
+      const loadDecision = worker ? evaluateWorkerLoad(worker.load_cpu_percent == null || worker.load_memory_percent == null
+        ? null : { cpuPercent: Number(worker.load_cpu_percent), memoryPercent: Number(worker.load_memory_percent) }) : null;
+      if (!worker || worker.availability !== "online" || worker.heartbeat_fresh !== true ||
+          Number(worker.active_jobs) >= Number(worker.max_concurrent_jobs) || loadDecision?.overloaded) {
         await connection.query("COMMIT");
         return null;
       }
@@ -144,7 +148,7 @@ export class PostgresWorkerQueueStore {
     } finally { connection.release(); }
   }
 
-  async heartbeat(workerId: string, activeJobIds: string[], leaseDurationMs: number): Promise<void> {
+  async heartbeat(workerId: string, activeJobIds: string[], leaseDurationMs: number, load?: WorkerLoadSnapshot): Promise<void> {
     const connection = await this.pool.connect();
     try {
       await connection.query("BEGIN");
@@ -170,11 +174,15 @@ export class PostgresWorkerQueueStore {
       if (expected.length !== reported.length || expected.some((id, index) => id !== reported[index])) {
         throw new Error("Worker heartbeat does not match active leases.");
       }
+      if (load !== undefined) evaluateWorkerLoad(load);
       const worker = await connection.query(
         `UPDATE sorella_workers SET last_heartbeat_at = clock_timestamp(),
            availability = CASE WHEN availability = 'offline' THEN 'online' ELSE availability END,
-           offline_reason = CASE WHEN availability = 'offline' THEN NULL ELSE offline_reason END
-         WHERE worker_id = $1`, [workerId]
+           offline_reason = CASE WHEN availability = 'offline' THEN NULL ELSE offline_reason END,
+           load_cpu_percent = COALESCE($2, load_cpu_percent),
+           load_memory_percent = COALESCE($3, load_memory_percent),
+           load_reported_at = CASE WHEN $2::double precision IS NULL THEN load_reported_at ELSE clock_timestamp() END
+         WHERE worker_id = $1`, [workerId, load?.cpuPercent ?? null, load?.memoryPercent ?? null]
       );
       if (worker.rowCount !== 1) throw new Error("Worker is not registered.");
       await connection.query(
@@ -301,6 +309,7 @@ interface WorkerRow {
   availability: WorkerAvailability; active_jobs: number; consecutive_failures?: number;
   circuit_open_until?: Date | string | null; circuit_probe_active?: boolean;
   offline_reason?: "heartbeat-timeout" | "operator" | null;
+  load_cpu_percent?: number | null; load_memory_percent?: number | null; load_reported_at_ms?: number | null;
   last_heartbeat_ms: number; registered_ms: number;
 }
 interface JobRow {
@@ -325,6 +334,13 @@ function mapWorker(row: WorkerRow | undefined): WorkerRecord {
     circuitOpenedUntil: row.circuit_open_until ? epoch(row.circuit_open_until) ?? null : null,
     circuitProbeActive: row.circuit_probe_active ?? false,
     offlineReason: row.offline_reason ?? null,
+    load: row.load_cpu_percent == null || row.load_memory_percent == null ? null : {
+      cpuPercent: Number(row.load_cpu_percent), memoryPercent: Number(row.load_memory_percent)
+    },
+    loadReportedAt: row.load_reported_at_ms == null ? null : Number(row.load_reported_at_ms),
+    overloaded: evaluateWorkerLoad(row.load_cpu_percent == null || row.load_memory_percent == null ? null : {
+      cpuPercent: Number(row.load_cpu_percent), memoryPercent: Number(row.load_memory_percent)
+    }).overloaded,
     lastHeartbeatAt: Number(row.last_heartbeat_ms), registeredAt: Number(row.registered_ms)
   };
 }
