@@ -72,10 +72,10 @@ describe("PostgresWorkerQueueStore", () => {
   it("locks worker rows before expired job rows during lease recovery", async () => {
     const pool = new FakePool((sql) => {
       if (sql.includes("SELECT DISTINCT worker_id")) return { rows: [{ worker_id: "worker-1" }], rowCount: 1 };
-      if (sql.includes("ANY($1::text[])")) return { rows: [{ worker_id: "worker-1" }], rowCount: 1 };
       if (sql.includes("FOR UPDATE SKIP LOCKED")) {
         return { rows: [{ job_id: "job-1", worker_id: "worker-1", attempts: 1, max_attempts: 2 }], rowCount: 1 };
       }
+      if (sql.includes("ANY($1::text[])")) return { rows: [{ worker_id: "worker-1" }], rowCount: 1 };
       return empty();
     });
     const store = new PostgresWorkerQueueStore(pool);
