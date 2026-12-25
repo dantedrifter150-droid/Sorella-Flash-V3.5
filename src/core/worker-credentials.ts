@@ -2,10 +2,17 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { WorkerIdentity } from "./worker-http-handler.js";
 
+export interface WorkerCredentialKey {
+  keyId: string;
+  secret: string | Uint8Array;
+}
+
 export interface WorkerCredentialOptions {
   now?: () => number;
   defaultTtlMs?: number;
   maxTtlMs?: number;
+  keyId?: string;
+  previousKeys?: WorkerCredentialKey[];
 }
 
 interface WorkerCredentialClaims {
@@ -22,14 +29,17 @@ interface WorkerCredentialClaims {
  * Keep the signing secret only in the trusted control-plane environment.
  */
 export class WorkerCredentialAuthority {
-  private readonly secret: Buffer;
+  private readonly keys = new Map<string, Buffer>();
+  private readonly activeKeyId: string;
   private readonly now: () => number;
   private readonly defaultTtlMs: number;
   private readonly maxTtlMs: number;
 
   constructor(secret: string | Uint8Array, options: WorkerCredentialOptions = {}) {
-    this.secret = Buffer.from(secret);
-    if (this.secret.byteLength < 32) throw new Error("Worker signing secret must contain at least 32 bytes.");
+    this.activeKeyId = options.keyId ?? "primary";
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(this.activeKeyId)) throw new Error("Worker signing key ID is invalid.");
+    this.addKey(this.activeKeyId, secret);
+    for (const previous of options.previousKeys ?? []) this.addKey(previous.keyId, previous.secret);
     this.now = options.now ?? Date.now;
     this.defaultTtlMs = options.defaultTtlMs ?? 5 * 60_000;
     this.maxTtlMs = options.maxTtlMs ?? 15 * 60_000;
@@ -57,26 +67,28 @@ export class WorkerCredentialAuthority {
       jti: randomUUID()
     };
     const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
-    const signingInput = "s1." + payload;
-    const signature = createHmac("sha256", this.secret).update(signingInput).digest("base64url");
+    const signingInput = "s1." + this.activeKeyId + "." + payload;
+    const signature = createHmac("sha256", this.keys.get(this.activeKeyId)!).update(signingInput).digest("base64url");
     return signingInput + "." + signature;
   }
 
   verify(token: string): WorkerIdentity | null {
     if (typeof token !== "string" || token.length < 40 || token.length > 8_192) return null;
     const parts = token.split(".");
-    if (parts.length !== 3 || parts[0] !== "s1" || !/^[A-Za-z0-9_-]+$/.test(parts[1]!) ||
-        !/^[A-Za-z0-9_-]+$/.test(parts[2]!)) return null;
+    if (parts.length !== 4 || parts[0] !== "s1" || !/^[A-Za-z0-9_-]{1,64}$/.test(parts[1]!) ||
+        !/^[A-Za-z0-9_-]+$/.test(parts[2]!) || !/^[A-Za-z0-9_-]+$/.test(parts[3]!)) return null;
+    const secret = this.keys.get(parts[1]!);
+    if (!secret) return null;
 
-    const signingInput = parts[0] + "." + parts[1];
-    const expected = createHmac("sha256", this.secret).update(signingInput).digest();
+    const signingInput = parts.slice(0, 3).join(".");
+    const expected = createHmac("sha256", secret).update(signingInput).digest();
     let supplied: Buffer;
-    try { supplied = Buffer.from(parts[2]!, "base64url"); } catch { return null; }
+    try { supplied = Buffer.from(parts[3]!, "base64url"); } catch { return null; }
     if (supplied.byteLength !== expected.byteLength || !timingSafeEqual(expected, supplied) ||
-        supplied.toString("base64url") !== parts[2]) return null;
+        supplied.toString("base64url") !== parts[3]) return null;
 
     let claims: unknown;
-    try { claims = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")); } catch { return null; }
+    try { claims = JSON.parse(Buffer.from(parts[2]!, "base64url").toString("utf8")); } catch { return null; }
     if (!claims || typeof claims !== "object" || Array.isArray(claims)) return null;
     const value = claims as Partial<WorkerCredentialClaims>;
     const now = this.now();
@@ -87,6 +99,15 @@ export class WorkerCredentialAuthority {
         value.exp! <= value.iat! || value.exp! - value.iat! > Math.ceil(this.maxTtlMs / 1_000) + 1) return null;
 
     return { workerId: value.sub };
+  }
+
+  private addKey(keyId: string, secret: string | Uint8Array): void {
+    if (typeof keyId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(keyId) || this.keys.has(keyId)) {
+      throw new Error("Worker signing key IDs must be unique and valid.");
+    }
+    const material = Buffer.from(secret);
+    if (material.byteLength < 32) throw new Error("Worker signing secret must contain at least 32 bytes.");
+    this.keys.set(keyId, material);
   }
 
   async authenticate(request: IncomingMessage): Promise<WorkerIdentity | null> {
