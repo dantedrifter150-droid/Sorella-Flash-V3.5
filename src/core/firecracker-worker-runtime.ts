@@ -24,11 +24,11 @@ export interface FirecrackerWorkerLease { sessionId: string; workerId: string; }
 /** Trusted control plane: implement these operations on dedicated Linux/KVM workers. */
 export interface FirecrackerWorkerControlPlane {
   createMicroVm(spec: FirecrackerWorkerSpec): Promise<FirecrackerWorkerLease>;
-  writeProjectFiles(sessionId: string, files: BuildRunnerRequest["files"]): Promise<void>;
+  writeProjectFiles(lease: FirecrackerWorkerLease, files: BuildRunnerRequest["files"]): Promise<void>;
   prepareDependencies(sessionId: string, policy: { mode: "preloaded-cache-only"; network: "none" }): Promise<void>;
-  execute(sessionId: string, command: SandboxCommand): Promise<BuildRunnerResult>;
-  destroyMicroVm(sessionId: string): Promise<void>;
-  quarantineMicroVm(sessionId: string, reason: string): Promise<void>;
+  execute(lease: FirecrackerWorkerLease, command: SandboxCommand): Promise<BuildRunnerResult>;
+  destroyMicroVm(lease: FirecrackerWorkerLease): Promise<void>;
+  quarantineMicroVm(lease: FirecrackerWorkerLease, reason: string): Promise<void>;
 }
 
 interface ActiveLease { workerId: string; state: "active" | "closing"; }
@@ -60,13 +60,15 @@ export class FirecrackerSandboxRuntime implements SandboxRuntime {
       hostMounts: [], hostEnvironment: "none", uid: 1000,
       diskLimitMb: DISK_LIMIT_MB, processLimit: PROCESS_LIMIT, limits: { ...policy.limits }
     });
-    if (!lease.sessionId.trim() || !lease.workerId.trim() || this.leases.has(lease.sessionId)) {
+    if (!lease.sessionId.trim() || !lease.workerId.trim()) {
       if (lease.sessionId.trim()) {
-        try { await this.controlPlane.quarantineMicroVm(lease.sessionId, "Invalid or duplicate microVM lease."); }
+        try { await this.controlPlane.quarantineMicroVm(lease, "Worker returned an incomplete microVM lease."); }
         catch (error) { throw new FirecrackerRuntimeError("Invalid lease quarantine failed.", { cause: error }); }
       }
-      throw new FirecrackerRuntimeError("Worker returned an invalid or duplicate microVM lease.");
+      throw new FirecrackerRuntimeError("Worker returned an incomplete microVM lease.");
     }
+    // A duplicate ID may belong to an existing active session; never quarantine it here.
+    if (this.leases.has(lease.sessionId)) throw new FirecrackerRuntimeError("Worker returned a duplicate microVM session ID.");
     this.leases.set(lease.sessionId, { workerId: lease.workerId, state: "active" });
     return { id: lease.sessionId };
   }
@@ -81,12 +83,12 @@ export class FirecrackerSandboxRuntime implements SandboxRuntime {
       if (normalized !== file.path || seen.has(normalized)) throw new FirecrackerRuntimeError("Project contains a non-canonical or duplicate file path.");
       seen.add(normalized);
     }
-    await this.controlPlane.writeProjectFiles(session.id, files.map((file) => ({ ...file })));
+    await this.controlPlane.writeProjectFiles(this.toWorkerLease(session), files.map((file) => ({ ...file })));
   }
 
   async prepareDependencies(session: SandboxSession): Promise<void> {
     this.requireActiveLease(session);
-    await this.controlPlane.prepareDependencies(session.id, { mode: "preloaded-cache-only", network: "none" });
+    await this.controlPlane.prepareDependencies(this.toWorkerLease(session), { mode: "preloaded-cache-only", network: "none" });
   }
 
   async execute(session: SandboxSession, command: SandboxCommand): Promise<BuildRunnerResult> {
@@ -96,16 +98,16 @@ export class FirecrackerSandboxRuntime implements SandboxRuntime {
       !validPositiveInteger(command.maxOutputBytes) || command.maxOutputBytes > MAX_OUTPUT_BYTES) {
       throw new FirecrackerRuntimeError("The requested command or limits violate the worker policy.");
     }
-    return this.controlPlane.execute(session.id, { ...command, args: ["run", "build"] });
+    return this.controlPlane.execute(this.toWorkerLease(session), { ...command, args: ["run", "build"] });
   }
 
   async destroy(session: SandboxSession): Promise<void> {
     const lease = this.requireActiveLease(session);
     lease.state = "closing";
-    try { await this.controlPlane.destroyMicroVm(session.id); this.leases.delete(session.id); }
+    try { await this.controlPlane.destroyMicroVm(this.toWorkerLease(session)); this.leases.delete(session.id); }
     catch (destroyError) {
       try {
-        await this.controlPlane.quarantineMicroVm(session.id, "MicroVM destruction failed; isolate worker for operator cleanup.");
+        await this.controlPlane.quarantineMicroVm(this.toWorkerLease(session), "MicroVM destruction failed; isolate worker for operator cleanup.");
         this.leases.delete(session.id);
       } catch (quarantineError) {
         throw new FirecrackerRuntimeError("MicroVM destruction and quarantine failed; lease retained for operator intervention.",
@@ -119,6 +121,11 @@ export class FirecrackerSandboxRuntime implements SandboxRuntime {
     const lease = this.leases.get(session.id);
     if (!lease || lease.state !== "active") throw new FirecrackerRuntimeError("Unknown, expired, or closing microVM session.");
     return lease;
+  }
+
+  private toWorkerLease(session: SandboxSession): FirecrackerWorkerLease {
+    const lease = this.requireActiveLease(session);
+    return { sessionId: session.id, workerId: lease.workerId };
   }
 
   private assertPolicy(policy: SandboxRuntimePolicy): void {
