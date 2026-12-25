@@ -136,4 +136,22 @@ describe("PostgresWorkerControlPlane", () => {
     await expect(queue.registerWorker({ workerId: "worker-1", maxConcurrentJobs: 100 })).rejects.toThrow();
     expect(pool.connections).toHaveLength(0);
   });
+
+  it("blocks claims while a persistent worker circuit is cooling down", async () => {
+    const openWorker = {
+      ...worker, consecutive_failures: 3, circuit_open_until: new Date(Date.now() + 60_000),
+      circuit_probe_active: false, heartbeat_fresh: true
+    };
+    const pool = new FakePool((sql) => {
+      if (sql.includes("FROM sorella_workers") && sql.includes("FOR UPDATE")) {
+        return { rows: [openWorker], rowCount: 1 };
+      }
+      return empty();
+    });
+    const controlPlane = new PostgresWorkerControlPlane(pool);
+    expect(await controlPlane.claimNext("worker-1")).toBeNull();
+    const statements = pool.connections[0]?.statements ?? [];
+    expect(statements.some((sql) => sql.includes("status = 'queued'"))).toBe(false);
+    expect(statements.at(-1)).toBe("COMMIT");
+  });
 });
