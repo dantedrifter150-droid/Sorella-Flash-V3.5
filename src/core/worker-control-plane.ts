@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BuildRunnerRequest, BuildRunnerResult } from "./build-verification.js";
 import { classifyBuildFailure } from "./failure-recovery-policy.js";
+import { evaluateWorkerCircuit, recordWorkerCircuitOutcome } from "./worker-circuit-breaker.js";
 
 export type WorkerAvailability = "online" | "draining" | "offline";
 export type BuildJobStatus = "queued" | "running" | "completed" | "failed";
@@ -117,7 +118,7 @@ export class WorkerControlPlane {
         workerId, maxConcurrentJobs: input.maxConcurrentJobs,
         ...(input.labels ? { labels: [...new Set(input.labels.map((label) => requiredText(label, "Worker label")))] } : {}),
         availability: existing?.availability === "draining" ? "draining" : "online",
-        activeJobs: existing?.activeJobs ?? 0, lastHeartbeatAt: timestamp, registeredAt: existing?.registeredAt ?? timestamp
+        activeJobs: existing?.activeJobs ?? 0, lastHeartbeatAt: timestamp, registeredAt: existing?.registeredAt ?? timestamp,\n        consecutiveFailures: existing?.consecutiveFailures ?? 0, circuitOpenedUntil: existing?.circuitOpenedUntil ?? null,\n        circuitProbeActive: existing?.circuitProbeActive ?? false
       };
       this.workers.set(workerId, record);
       return clone(record);
