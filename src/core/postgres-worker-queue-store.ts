@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { classifyBuildFailure } from "./failure-recovery-policy.js";
-import { evaluateWorkerCircuit, recordWorkerCircuitOutcome } from "./worker-circuit-breaker.js";
+import { evaluateWorkerCircuit } from "./worker-circuit-breaker.js";
 import type { BuildRunnerResult } from "./build-verification.js";
 import type { BuildJobPayload, BuildJobRecord, WorkerAvailability, WorkerLease, WorkerRecord } from "./worker-control-plane.js";
 
@@ -273,7 +273,9 @@ export class PostgresWorkerQueueStore {
 interface WorkerRow {
   heartbeat_fresh?: boolean;
   worker_id: string; max_concurrent_jobs: number; labels: string[] | string;
-  availability: WorkerAvailability; active_jobs: number; consecutive_failures?: number;\n  circuit_open_until?: Date | string | null; circuit_probe_active?: boolean;\n  last_heartbeat_ms: number; registered_ms: number;
+  availability: WorkerAvailability; active_jobs: number; consecutive_failures?: number;
+  circuit_open_until?: Date | string | null; circuit_probe_active?: boolean;
+  last_heartbeat_ms: number; registered_ms: number;
 }
 interface JobRow {
   job_id: string; idempotency_key: string; payload: BuildJobPayload | string; status: BuildJobRecord["status"];
