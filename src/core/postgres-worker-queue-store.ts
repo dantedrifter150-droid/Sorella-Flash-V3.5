@@ -26,11 +26,14 @@ export class PostgresWorkerQueueStore {
          ON CONFLICT (worker_id) DO UPDATE SET
            max_concurrent_jobs = EXCLUDED.max_concurrent_jobs,
            labels = EXCLUDED.labels,
-           availability = CASE WHEN sorella_workers.availability = 'draining' THEN 'draining' ELSE 'online' END,
+           availability = CASE WHEN sorella_workers.availability = 'draining' THEN 'draining'
+             WHEN sorella_workers.offline_reason = 'operator' THEN 'offline' ELSE 'online' END,
+           offline_reason = CASE WHEN sorella_workers.availability = 'draining' THEN sorella_workers.offline_reason
+             WHEN sorella_workers.offline_reason = 'operator' THEN 'operator' ELSE NULL END,
            last_heartbeat_at = clock_timestamp()
          RETURNING worker_id, max_concurrent_jobs, labels, availability, active_jobs,
-                   consecutive_failures, circuit_open_until, circuit_probe_active,
-                   extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
+                   consecutive_failures, circuit_open_until, circuit_probe_active, offline_reason,
+                   offline_reason, extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
                    extract(epoch from registered_at) * 1000 AS registered_ms`,
         [input.workerId, input.maxConcurrentJobs, JSON.stringify(input.labels ?? [])]
       );
@@ -42,7 +45,9 @@ export class PostgresWorkerQueueStore {
     const connection = await this.pool.connect();
     try {
       const saved = await connection.query<WorkerRow>(
-        `UPDATE sorella_workers SET availability = $2, last_heartbeat_at = clock_timestamp()
+        `UPDATE sorella_workers SET availability = $2,
+           offline_reason = CASE WHEN $2 = 'offline' THEN 'operator' ELSE NULL END,
+           last_heartbeat_at = clock_timestamp()
          WHERE worker_id = $1 AND ($2 <> 'offline' OR active_jobs = 0)
          RETURNING worker_id, max_concurrent_jobs, labels, availability, active_jobs,
                    extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
@@ -82,7 +87,7 @@ export class PostgresWorkerQueueStore {
       await connection.query("BEGIN");
       const workerResult = await connection.query<WorkerRow>(
         `SELECT worker_id, max_concurrent_jobs, labels, availability, active_jobs,
-                consecutive_failures, circuit_open_until, circuit_probe_active,
+                consecutive_failures, circuit_open_until, circuit_probe_active, offline_reason,
                 extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
                 extract(epoch from registered_at) * 1000 AS registered_ms,
                  (last_heartbeat_at > clock_timestamp() - ($2::bigint * interval '1 millisecond')) AS heartbeat_fresh
@@ -143,15 +148,14 @@ export class PostgresWorkerQueueStore {
     const connection = await this.pool.connect();
     try {
       await connection.query("BEGIN");
-      const workerLock = await connection.query<{ worker_id: string; availability: string; stale: boolean }>(
-        `SELECT worker_id, availability,
-           (last_heartbeat_at <= clock_timestamp() - ($2::bigint * interval '1 millisecond')) AS stale
-         FROM sorella_workers WHERE worker_id = $1 FOR UPDATE`, [workerId, heartbeatTimeoutMs]
+      const workerLock = await connection.query<{ worker_id: string; availability: string; offline_reason: string | null }>(
+        `SELECT worker_id, availability, offline_reason
+         FROM sorella_workers WHERE worker_id = $1 FOR UPDATE`, [workerId]
       );
       const workerRecord = workerLock.rows[0];
       if (!workerRecord) throw new Error("Worker is not registered.");
       const recovering = workerRecord.availability === "offline";
-      if (recovering && workerRecord.stale !== true) {
+      if (recovering && workerRecord.offline_reason !== "heartbeat-timeout") {
         throw new Error("A manually offline worker must be explicitly re-enabled.");
       }
       const owned = await connection.query<{ job_id: string; lease_valid: boolean }>(
@@ -168,7 +172,8 @@ export class PostgresWorkerQueueStore {
       }
       const worker = await connection.query(
         `UPDATE sorella_workers SET last_heartbeat_at = clock_timestamp(),
-           availability = CASE WHEN availability = 'offline' THEN 'online' ELSE availability END
+           availability = CASE WHEN availability = 'offline' THEN 'online' ELSE availability END,
+           offline_reason = CASE WHEN availability = 'offline' THEN NULL ELSE offline_reason END
          WHERE worker_id = $1`, [workerId]
       );
       if (worker.rowCount !== 1) throw new Error("Worker is not registered.");
@@ -295,6 +300,7 @@ interface WorkerRow {
   worker_id: string; max_concurrent_jobs: number; labels: string[] | string;
   availability: WorkerAvailability; active_jobs: number; consecutive_failures?: number;
   circuit_open_until?: Date | string | null; circuit_probe_active?: boolean;
+  offline_reason?: "heartbeat-timeout" | "operator" | null;
   last_heartbeat_ms: number; registered_ms: number;
 }
 interface JobRow {
@@ -318,6 +324,7 @@ function mapWorker(row: WorkerRow | undefined): WorkerRecord {
     consecutiveFailures: Number(row.consecutive_failures ?? 0),
     circuitOpenedUntil: row.circuit_open_until ? epoch(row.circuit_open_until) ?? null : null,
     circuitProbeActive: row.circuit_probe_active ?? false,
+    offlineReason: row.offline_reason ?? null,
     lastHeartbeatAt: Number(row.last_heartbeat_ms), registeredAt: Number(row.registered_ms)
   };
 }
