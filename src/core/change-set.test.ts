@@ -55,7 +55,7 @@ describe("project change sets", () => {
   });
 
   it("rejects traversal, absolute and ambiguous paths", () => {
-    for (const path of ["../outside.txt", "/etc/passwd", "C:\\temp\\file", "src//file.ts", "bad\\0path"]) {
+    for (const path of ["../outside.txt", "/etc/passwd", "C:\\temp\\file", "src//file.ts", "bad\0path"]) {
       expect(() => normalizeProjectPath(path)).toThrow(ChangeSetValidationError);
     }
   });
