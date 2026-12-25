@@ -179,9 +179,8 @@ export class PostgresWorkerQueueStore {
         `UPDATE sorella_workers SET last_heartbeat_at = clock_timestamp(),
            availability = CASE WHEN availability = 'offline' THEN 'online' ELSE availability END,
            offline_reason = CASE WHEN availability = 'offline' THEN NULL ELSE offline_reason END,
-           load_cpu_percent = COALESCE($2, load_cpu_percent),
-           load_memory_percent = COALESCE($3, load_memory_percent),
-           load_reported_at = CASE WHEN $2::double precision IS NULL THEN load_reported_at ELSE clock_timestamp() END
+           load_cpu_percent = $2, load_memory_percent = $3,
+           load_reported_at = CASE WHEN $2::double precision IS NULL THEN NULL ELSE clock_timestamp() END
          WHERE worker_id = $1`, [workerId, load?.cpuPercent ?? null, load?.memoryPercent ?? null]
       );
       if (worker.rowCount !== 1) throw new Error("Worker is not registered.");
