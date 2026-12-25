@@ -40,17 +40,31 @@ function isObject(value: unknown): value is Record<string, unknown> {
 function validatePayload(value: unknown): BuildJobPayload {
   if (!isObject(value) || typeof value.projectId !== "string" || !value.projectId.trim() ||
       !Number.isSafeInteger(value.revision) || (value.revision as number) < 0 ||
-      !Array.isArray(value.files) || !isObject(value.limits)) {
+      !Array.isArray(value.files) || value.files.length > 2_000 || !isObject(value.limits)) {
     throw new WorkerAgentError("Claimed job payload is malformed.");
   }
-  const limits = value.limits;
-  for (const key of ["timeoutMs", "memoryMb", "cpuCount", "maxOutputBytes"]) {
-    if (!Number.isSafeInteger(limits[key]) || (limits[key] as number) <= 0) throw new WorkerAgentError("Claimed job limits are malformed.");
-  }
+  const seen = new Set<string>();
+  const encoder = new TextEncoder();
+  let totalBytes = 0;
   for (const file of value.files) {
-    if (!isObject(file) || typeof file.path !== "string" || typeof file.content !== "string") {
-      throw new WorkerAgentError("Claimed job contains a malformed project file.");
+    if (!isObject(file) || typeof file.path !== "string" || typeof file.content !== "string" ||
+        file.path.startsWith("/") || file.path.includes("\\") ||
+        file.path.split("/").some((part) => !part || part === "." || part === "..") ||
+        /[\u0000-\u001f\u007f]/.test(file.path) || seen.has(file.path)) {
+      throw new WorkerAgentError("Claimed job contains an unsafe or duplicate project file.");
     }
+    seen.add(file.path);
+    const bytes = encoder.encode(file.content).byteLength;
+    if (bytes > 2 * 1024 * 1024) throw new WorkerAgentError("Claimed job contains an oversized project file.");
+    totalBytes += bytes;
+  }
+  if (totalBytes > 20 * 1024 * 1024) throw new WorkerAgentError("Claimed job exceeds the workspace size limit.");
+  const limits = value.limits;
+  if (!Number.isSafeInteger(limits.timeoutMs) || (limits.timeoutMs as number) < 1 || (limits.timeoutMs as number) > 900_000 ||
+      !Number.isSafeInteger(limits.memoryMb) || (limits.memoryMb as number) < 1 || (limits.memoryMb as number) > 8_192 ||
+      !Number.isSafeInteger(limits.cpuCount) || (limits.cpuCount as number) < 1 || (limits.cpuCount as number) > 8 ||
+      !Number.isSafeInteger(limits.maxOutputBytes) || (limits.maxOutputBytes as number) < 1 || (limits.maxOutputBytes as number) > 1_000_000) {
+    throw new WorkerAgentError("Claimed job limits are malformed.");
   }
   return value as unknown as BuildJobPayload;
 }
