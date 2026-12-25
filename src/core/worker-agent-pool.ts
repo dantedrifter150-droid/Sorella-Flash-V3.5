@@ -21,36 +21,44 @@ export class WorkerAgentPool {
     const ids = options.workerIds;
     if (!Array.isArray(ids) || ids.length < 1 || ids.length > 32 ||
       ids.some((id) => typeof id !== "string" || !id.trim() || id.length > 200) ||
-      new Set(ids).size !== ids.length) {
-      throw new Error("Worker pool requires 1–32 unique, valid worker IDs.");
+      new Set(ids).size !== ids.length || typeof options.createAgent !== "function") {
+      throw new Error("Worker pool requires 1–32 unique, valid worker IDs and an agent factory.");
     }
     this.workerIds = [...ids];
   }
 
-  /** Starts one independent agent per identity and resolves only after every agent drains. */
+  /** Starts every configured worker; first failure aborts siblings and waits for all to drain. */
   async run(signal: AbortSignal): Promise<void> {
     if (signal.aborted) return;
     const controller = new AbortController();
     const abort = () => controller.abort();
+    const emit = (event: WorkerAgentPoolEvent) => {
+      try { this.options.onEvent?.(event); }
+      catch { /* Observability callbacks must never compromise worker lifecycle control. */ }
+    };
     signal.addEventListener("abort", abort, { once: true });
-    this.options.onEvent?.({ type: "pool-started", workerIds: [...this.workerIds] });
+    emit({ type: "pool-started", workerIds: [...this.workerIds] });
     try {
       const results = await Promise.allSettled(this.workerIds.map(async (workerId) => {
-        const agent = this.options.createAgent(workerId);
         try {
+          const agent = this.options.createAgent(workerId);
+          if (!agent || typeof agent.run !== "function") {
+            throw new Error(`Worker factory returned an invalid runner for '${workerId}'.`);
+          }
           await agent.run(controller.signal);
+        } catch (error) {
+          // Fail fast: signal every sibling immediately, then await their graceful drain below.
+          if (!controller.signal.aborted) controller.abort();
+          throw error;
         } finally {
-          this.options.onEvent?.({ type: "worker-stopped", workerId });
+          emit({ type: "worker-stopped", workerId });
         }
       }));
       const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
       if (failed) throw failed.reason;
-    } catch (error) {
-      controller.abort();
-      throw error;
     } finally {
       signal.removeEventListener("abort", abort);
-      this.options.onEvent?.({ type: "pool-stopped" });
+      emit({ type: "pool-stopped" });
     }
   }
 }
