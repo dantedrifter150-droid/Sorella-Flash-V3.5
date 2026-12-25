@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+import { PostgresWorkerControlPlane } from "./postgres-worker-control-plane.js";
+import type { SqlConnection, SqlPool, SqlResult } from "./postgres-worker-queue-store.js";
+
+class FakeConnection implements SqlConnection {
+  readonly statements: string[] = [];
+  released = false;
+  constructor(private readonly respond: (sql: string, values: readonly unknown[]) => SqlResult<unknown>) {}
+  async query<Row = Record<string, unknown>>(sql: string, values: readonly unknown[] = []): Promise<SqlResult<Row>> {
+    this.statements.push(sql);
+    return this.respond(sql, values) as SqlResult<Row>;
+  }
+  release(): void { this.released = true; }
+}
+class FakePool implements SqlPool {
+  readonly connections: FakeConnection[] = [];
+  constructor(private readonly respond: (sql: string, values: readonly unknown[]) => SqlResult<unknown>) {}
+  async connect(): Promise<SqlConnection> {
+    const connection = new FakeConnection(this.respond);
+    this.connections.push(connection);
+    return connection;
+  }
+}
+const empty = (): SqlResult<never> => ({ rows: [], rowCount: 0 });
+const worker = {
+  worker_id: "worker-1", max_concurrent_jobs: 2, labels: ["linux"], availability: "online",
+  active_jobs: 0, last_heartbeat_ms: Date.now(), registered_ms: Date.now(), heartbeat_fresh: true
+};
+const payload = {
+  projectId: "project-1", revision: 4, files: [{ path: "package.json", content: "{\"scripts\":{\"build\":\"tsc\"}}" }],
+  limits: { timeoutMs: 60_000, memoryMb: 512, cpuCount: 1, maxOutputBytes: 10_000 }
+};
+const job = {
+  job_id: "job-1", idempotency_key: "request-1", payload, status: "running",
+  attempts: 1, max_attempts: 2, created_at: new Date(), updated_at: new Date(),
+  worker_id: "worker-1", lease_token: "lease-1", lease_expires_at: new Date(Date.now() + 90_000),
+  result: null, error_message: null
+};
+
+describe("PostgresWorkerControlPlane", () => {
+  it("routes worker registration, claiming, and completion through shared PostgreSQL state", async () => {
+    const pool = new FakePool((sql) => {
+      if (sql.includes("INSERT INTO sorella_workers")) return { rows: [worker], rowCount: 1 };
+      if (sql.includes("INSERT INTO sorella_build_jobs")) return { rows: [{ ...job, status: "queued", attempts: 0, worker_id: null, lease_token: null, lease_expires_at: null }], rowCount: 1 };
+      if (sql.includes("FROM sorella_workers") && sql.includes("FOR UPDATE")) return { rows: [worker], rowCount: 1 };
+      if (sql.includes("FROM sorella_build_jobs") && sql.includes("status = 'queued'")) return { rows: [{ ...job, status: "queued" }], rowCount: 1 };
+      if (sql.includes("UPDATE sorella_build_jobs") && sql.includes("RETURNING")) return { rows: [job], rowCount: 1 };
+      if (sql.includes("WHERE job_id = $1 AND worker_id = $2")) return { rows: [job], rowCount: 1 };
+      return empty();
+    });
+    const firstApi = new PostgresWorkerControlPlane(pool);
+    const secondApi = new PostgresWorkerControlPlane(pool);
+    await firstApi.registerWorker({ workerId: "worker-1", maxConcurrentJobs: 2, labels: ["linux"] });
+    await firstApi.enqueue(payload, "request-1");
+    const lease = await secondApi.claimNext("worker-1");
+    expect(lease?.jobId).toBe("job-1");
+    const completed = await secondApi.complete("worker-1", "job-1", "lease-1", {
+      exitCode: 0, stdout: "ok", stderr: "", durationMs: 120
+    });
+    expect(completed.status).toBe("running");
+    expect(pool.connections.length).toBeGreaterThanOrEqual(4);
+    expect(pool.connections.every((connection) => connection.released)).toBe(true);
+    expect(pool.connections.some((connection) => connection.statements.includes("BEGIN"))).toBe(true);
+  });
+
+  it("performs lease recovery in a transaction and locks workers before expired jobs", async () => {
+    const pool = new FakePool((sql) => {
+      if (sql.includes("RETURNING worker_id") && sql.includes("availability = 'offline'")) return { rows: [], rowCount: 0 };
+      if (sql.includes("SELECT DISTINCT worker_id")) return { rows: [{ worker_id: "worker-1" }], rowCount: 1 };
+      if (sql.includes("ANY($1::text[])")) return { rows: [{ worker_id: "worker-1" }], rowCount: 1 };
+      if (sql.includes("FOR UPDATE SKIP LOCKED")) return { rows: [{ job_id: "job-1", worker_id: "worker-1", attempts: 1, max_attempts: 2 }], rowCount: 1 };
+      return empty();
+    });
+    const queue = new PostgresWorkerControlPlane(pool);
+    const result = await queue.expireLeases();
+    expect(result.requeued).toBe(1);
+    const statements = pool.connections[0]?.statements ?? [];
+    const workerLock = statements.findIndex((sql) => sql.includes("ANY($1::text[])"));
+    const jobLock = statements.findIndex((sql) => sql.includes("FOR UPDATE SKIP LOCKED"));
+    expect(workerLock).toBeGreaterThan(-1);
+    expect(jobLock).toBeGreaterThan(workerLock);
+    expect(statements.at(-1)).toBe("COMMIT");
+  });
+
+  it("rejects unsafe worker capacity before touching the database", async () => {
+    const pool = new FakePool(() => empty());
+    const queue = new PostgresWorkerControlPlane(pool);
+    await expect(queue.registerWorker({ workerId: "worker-1", maxConcurrentJobs: 100 })).rejects.toThrow();
+    expect(pool.connections).toHaveLength(0);
+  });
+});
