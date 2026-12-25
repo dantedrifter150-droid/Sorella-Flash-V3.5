@@ -84,3 +84,20 @@ network isolation. The repository contains the contract and actuator, not a
 deployed cloud provider or a live Firecracker host controller. Do not enable
 automatic capacity changes until a real provider adapter and its integration
 tests are deployed.
+
+### Cross-replica capacity serialization
+
+Capacity mutations must be serialized per fleet scope. Supply
+`PostgresWorkerCapacityLock` to `WorkerCapacityActuator` in multi-replica
+deployments; it holds a PostgreSQL session advisory lock across inventory
+validation, provisioning/draining, and final inventory verification. This
+prevents two API replicas from applying overlapping stale capacity evaluations
+to the same fleet. Use `InMemoryWorkerCapacityLock` only for tests or a
+single-process local environment; it does not coordinate separate processes.
+
+The lock connection must remain available for the duration of the provider
+operation. Keep provider calls bounded by explicit network/request deadlines so
+a stuck infrastructure API cannot hold the fleet lock indefinitely. Advisory
+locks are released when the session ends, including connection loss. Provider
+idempotency remains required because a process can lose its connection after
+the infrastructure operation succeeds but before its result is observed.
