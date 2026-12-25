@@ -36,6 +36,15 @@ A passing workflow proves only the checks actually executed against the reposito
 
 Stop adding isolated hardening patches until the deployment target is selected. Implement one end-to-end staging vertical slice: authenticated API composition, PostgreSQL-backed queue and capacity state, a real provider adapter, and one isolated Linux/KVM worker. Then run crash-window, cross-tenant, network-isolation, resource-exhaustion, and cleanup tests against that environment.
 
+## Documentation release verification (Step 63)
+
+The audit report and README cross-link were committed and their CI workflows completed successfully:
+
+- Audit report commit: `c158a5ddbad845e63e7bfd6f8d894d48f6bf670d` — run [365](https://github.com/dantedrifter150-droid/Sorella-Flash-V3.5/actions/runs/51714095635) passed.
+- README cross-link commit: `585cf2a9f8bfe8ff3f5afdb022e94bc9422f72bb` — run [366](https://github.com/dantedrifter150-droid/Sorella-Flash-V3.5/actions/runs/51714104799) passed.
+
+The repository-level documentation milestone is therefore CI-verified. The release blockers above remain open and are not waived by documentation or CI success.
+
 ## Scope limitation
 
 This is a repository-level integration review, not a penetration test, independent security certification, or proof of cloud/host configuration. No paid resources were created or changed as part of this work.
