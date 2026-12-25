@@ -17,6 +17,8 @@ export interface CapacityOperationRecord {
 
 export interface CapacityOperationStore {
   get(scopeId: string, operationId: string): Promise<CapacityOperationRecord | null>;
+  /** Lists recoverable operations oldest-first; terminal records are excluded. */
+  listNonTerminal(scopeId: string, limit?: number): Promise<CapacityOperationRecord[]>;
   create(record: CapacityOperationRecord): Promise<void>;
   transition(
     scopeId: string,
@@ -39,6 +41,16 @@ export class InMemoryCapacityOperationStore implements CapacityOperationStore {
   async get(scopeId: string, operationId: string): Promise<CapacityOperationRecord | null> {
     const record = this.records.get(key(scopeId, operationId));
     return record ? clone(record) : null;
+  }
+
+  async listNonTerminal(scopeId: string, limit = 100): Promise<CapacityOperationRecord[]> {
+    validateIdentifier(scopeId, "scope");
+    validateListLimit(limit);
+    return [...this.records.values()]
+      .filter((record) => record.scopeId === scopeId && record.phase !== "applied" && record.phase !== "failed")
+      .sort((a, b) => a.createdAt - b.createdAt || a.operationId.localeCompare(b.operationId))
+      .slice(0, limit)
+      .map(clone);
   }
 
   async create(record: CapacityOperationRecord): Promise<void> {
@@ -64,6 +76,12 @@ export class InMemoryCapacityOperationStore implements CapacityOperationStore {
     validateRecord(updated);
     this.records.set(id, updated);
     return clone(updated);
+  }
+}
+
+function validateListLimit(limit: number): void {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+    throw new Error("Capacity operation list limit must be an integer from 1 to 500.");
   }
 }
 
