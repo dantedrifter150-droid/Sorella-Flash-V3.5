@@ -39,7 +39,7 @@ describe("WorkerControlPlane", () => {
     const plane = new WorkerControlPlane();
     await plane.registerWorker({ workerId: "worker-load-invalid", maxConcurrentJobs: 1 });
     await expect(plane.heartbeat("worker-load-invalid", [], { cpuPercent: 101, memoryPercent: 10 })).rejects.toThrow();
-    expect((await plane.listWorkers())[0]?.overloaded).toBeUndefined();
+    expect((await plane.listWorkers())[0]?.overloaded).toBe(false);
   });
 
   it("rejects a worker reporting jobs it does not own", async () => {
