@@ -145,15 +145,22 @@ export class WorkerControlPlane {
   async heartbeat(workerIdInput: string, activeJobIds: string[] = []): Promise<WorkerRecord> {
     return this.exclusive(() => {
       const worker = this.requireWorker(workerIdInput);
-      if (worker.availability === "offline") throw new WorkerControlPlaneError("Offline workers cannot heartbeat.", "WORKER_OFFLINE");
+      const timestamp = this.now();
+      const recovering = worker.availability === "offline";
+      if (recovering && timestamp - worker.lastHeartbeatAt <= this.heartbeatTimeoutMs) {
+        throw new WorkerControlPlaneError("A manually offline worker must be explicitly re-enabled.", "WORKER_MANUALLY_OFFLINE");
+      }
       const owned = [...this.jobs.values()].filter((job) => job.status === "running" && job.workerId === worker.workerId);
+      if (owned.some((job) => job.leaseExpiresAt === undefined || job.leaseExpiresAt <= timestamp)) {
+        throw new WorkerControlPlaneError("Worker recovery is blocked by an expired lease; run lease recovery first.", "WORKER_RECOVERY_BLOCKED");
+      }
       const reported = new Set(activeJobIds);
       if (reported.size !== activeJobIds.length || owned.some((job) => !reported.has(job.id)) ||
         [...reported].some((id) => !owned.some((job) => job.id === id))) {
         throw new WorkerControlPlaneError("Worker heartbeat job list does not match active leases.", "LEASE_MISMATCH");
       }
-      const timestamp = this.now();
       worker.lastHeartbeatAt = timestamp;
+      if (recovering) worker.availability = "online";
       for (const job of owned) job.leaseExpiresAt = timestamp + this.leaseDurationMs;
       return clone(worker);
     });
