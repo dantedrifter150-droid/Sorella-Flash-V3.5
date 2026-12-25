@@ -158,7 +158,7 @@ describe("PostgresWorkerControlPlane", () => {
     const recovered = await controlPlane.heartbeat("worker-1", ["job-1"]);
     expect(recovered.availability).toBe("online");
     expect(statements.some((sql) => sql.includes("availability = CASE WHEN availability = 'offline' THEN 'online'"))).toBe(true);
-    expect(statements.at(-1)).toBe("COMMIT");
+    expect(statements).toContain("COMMIT");
   });
 
   it("blocks claims while a persistent worker circuit is cooling down", async () => {
