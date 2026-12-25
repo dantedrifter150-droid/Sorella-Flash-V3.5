@@ -30,18 +30,19 @@ describe("evaluateAdaptiveCapacity", () => {
   });
 
   it("recommends bounded scale-down only after fresh low-load confirmation", () => {
-    const samples = [0,1,1].map((queuedJobs,index)=>({timestamp:1_000_000+index*180_000,queuedJobs}));
-    const result = evaluateAdaptiveCapacity(samples, config, emptyState);
+    const first = evaluateAdaptiveCapacity([{timestamp:1_000_000,queuedJobs:0}], config, emptyState);
+    const second = evaluateAdaptiveCapacity([{timestamp:1_180_000,queuedJobs:1}], config, first.nextState);
+    const result = evaluateAdaptiveCapacity([{timestamp:1_360_000,queuedJobs:1}], config, second.nextState);
     expect(result.decision).toBe("scale-down");
     expect(result.changeBy).toBe(-2);
     expect(result.recommendedWorkers).toBe(6);
   });
 
   it("holds capacity when active jobs prevent scale-down", () => {
-    const samples = [0,1,1].map((queuedJobs,index)=>({timestamp:1_000_000+index*180_000,queuedJobs}));
-    const result = evaluateAdaptiveCapacity(samples, {
-      ...config, scaleDown: { ...config.scaleDown, activeJobs: 1 }
-    }, emptyState);
+    const guardedConfig = { ...config, scaleDown: { ...config.scaleDown, activeJobs: 1 } };
+    const first = evaluateAdaptiveCapacity([{timestamp:1_000_000,queuedJobs:0}], guardedConfig, emptyState);
+    const second = evaluateAdaptiveCapacity([{timestamp:1_180_000,queuedJobs:1}], guardedConfig, first.nextState);
+    const result = evaluateAdaptiveCapacity([{timestamp:1_360_000,queuedJobs:1}], guardedConfig, second.nextState);
     expect(result.decision).toBe("hold");
     expect(result.recommendedWorkers).toBe(8);
   });
