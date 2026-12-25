@@ -20,7 +20,7 @@ export interface AdaptiveCapacityResult {
   scaleUp: ReturnType<typeof evaluateScalingGuardrails>;
   scaleDown: ReturnType<typeof evaluateScaleDownGuardrails>;
 }
-const INITIAL_STATE: AdaptiveCapacityState = {
+export const INITIAL_ADAPTIVE_CAPACITY_STATE: AdaptiveCapacityState = {
   scaleUp: { lastEvaluatedSampleAt: null, consecutiveScaleUpSignals: 0, lastScaleUpAt: null },
   scaleDown: { lastEvaluatedSampleAt: null, lowLoadSince: null, consecutiveLowLoadSignals: 0, lastScaleDownAt: null }
 };
@@ -34,7 +34,7 @@ const INITIAL_STATE: AdaptiveCapacityState = {
 export function evaluateAdaptiveCapacity(
   samples: readonly QueueDemandSample[],
   config: AdaptiveCapacityConfig,
-  state: AdaptiveCapacityState = INITIAL_STATE
+  state: AdaptiveCapacityState = INITIAL_ADAPTIVE_CAPACITY_STATE
 ): AdaptiveCapacityResult {
   if (!config || !config.scaleUp || !config.scaleDown ||
       config.scaleUp.currentWorkers !== config.scaleDown.currentWorkers ||
