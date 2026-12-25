@@ -24,7 +24,7 @@ export function classifyBuildFailure(message: string): BuildFailureDecision {
   ];
   const transientPatterns: Array<[RegExp, string]> = [
     [/\b(timeout|timed out|deadline exceeded)\b/, "The operation exceeded a time limit."],
-    [/\b(econnreset|econnrefused|ehostunreach|enotfound|eai_again)\b/, "A network connection failed."],
+    [/\b(econnreset|econnrefused|ehostunreach|enotfound|eai_again|etimedout)\b/, "A network connection failed."],
     [/\b(network|socket|connection reset|connection refused|temporary|temporarily unavailable)\b/, "A dependency or network service may recover."],
     [/\b(rate limit|too many requests|http 429|http 502|http 503|http 504)\b/, "A dependency is throttling or temporarily unavailable."]
   ];
