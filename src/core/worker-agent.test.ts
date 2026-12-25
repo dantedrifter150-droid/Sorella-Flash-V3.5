@@ -40,6 +40,25 @@ describe("worker retry backoff", () => {
 });
 
 describe("SorellaWorkerAgent", () => {
+  it("reports optional host load telemetry with active-job heartbeats", async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fetch: WorkerFetch = async (url, init) => {
+      calls.push({ url, body: JSON.parse(init.body) as Record<string, unknown> });
+      if (url.endsWith("/claim")) return response({ lease });
+      if (url.endsWith("/complete")) return response({ job: {} });
+      return response({ worker: {} });
+    };
+    const { runner } = makeRunner();
+    const agent = new SorellaWorkerAgent({
+      baseUrl: "https://workers.example.test", workerId: "worker-load",
+      credential: () => "short-lived-secret", fetch, runner,
+      getLoad: () => ({ cpuPercent: 72, memoryPercent: 81 })
+    });
+    await agent.runOnce();
+    expect(calls.some((call) => call.url.endsWith("/heartbeat") &&
+      call.body.load && (call.body.load as { cpuPercent: number }).cpuPercent === 72)).toBe(true);
+  });
+
   it("claims, executes in the injected isolated runner, and reports completion", async () => {
     const calls: Array<{ url: string; body: Record<string, unknown>; authorization?: string }> = [];
     const fetch: WorkerFetch = async (url, init) => {
