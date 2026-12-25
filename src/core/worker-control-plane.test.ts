@@ -142,4 +142,42 @@ describe("WorkerControlPlane", () => {
     expect(retried.status).toBe("queued");
     expect(retried.attempts).toBe(1);
   });
+
+  it("opens a worker circuit after repeated infrastructure failures and probes after cooldown", async () => {
+    let now = 1_000;
+    const plane = new WorkerControlPlane({ now: () => now, maxAttempts: 10 });
+    await plane.registerWorker({ workerId: "worker-a", maxConcurrentJobs: 1 });
+    for (let index = 0; index < 3; index++) {
+      const job = await plane.enqueue(payload, `circuit-${index}`);
+      const lease = await plane.claimNext("worker-a");
+      expect(lease?.jobId).toBe(job.id);
+      const failed = await plane.fail("worker-a", job.id, lease!.leaseToken, "ETIMEDOUT contacting build registry");
+      expect(failed.status).toBe("queued");
+    }
+    const worker = (await plane.listWorkers())[0]!;
+    expect(worker.consecutiveFailures).toBe(3);
+    expect(worker.circuitOpenedUntil).toBe(now + 30_000);
+    await plane.enqueue(payload, "circuit-blocked");
+    expect(await plane.claimNext("worker-a")).toBeNull();
+    now += 30_000;
+    const probe = await plane.claimNext("worker-a");
+    expect(probe).not.toBeNull();
+    expect(await plane.claimNext("worker-a")).toBeNull();
+    await plane.complete("worker-a", probe!.jobId, probe!.leaseToken, {
+      exitCode: 0, stdout: "recovered", stderr: "", durationMs: 10
+    });
+    const recovered = (await plane.listWorkers())[0]!;
+    expect(recovered.consecutiveFailures).toBe(0);
+    expect(recovered.circuitOpenedUntil).toBeNull();
+    expect(recovered.circuitProbeActive).toBe(false);
+  });
+
+  it("does not count permanent request errors against worker health", async () => {
+    const plane = new WorkerControlPlane({ maxAttempts: 4 });
+    await plane.registerWorker({ workerId: "worker-a", maxConcurrentJobs: 1 });
+    const job = await plane.enqueue(payload, "circuit-permanent");
+    const lease = await plane.claimNext("worker-a");
+    await plane.fail("worker-a", job.id, lease!.leaseToken, "Invalid input: malformed request");
+    expect((await plane.listWorkers())[0]!.consecutiveFailures).toBe(0);
+  });
 });
