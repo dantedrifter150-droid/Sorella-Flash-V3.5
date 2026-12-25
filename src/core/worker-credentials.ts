@@ -10,6 +10,7 @@ export interface WorkerCredentialOptions {
 
 interface WorkerCredentialClaims {
   v: 1;
+  aud: "sorella-worker";
   sub: string;
   iat: number;
   exp: number;
@@ -45,12 +46,14 @@ export class WorkerCredentialAuthority {
     if (!Number.isSafeInteger(ttlMs) || ttlMs < 1_000 || ttlMs > this.maxTtlMs) {
       throw new Error("Worker credential lifetime is outside the allowed range.");
     }
-    const issuedAt = Math.floor(this.now() / 1_000);
+    const now = this.now();
+    const issuedAt = Math.floor(now / 1_000);
     const claims: WorkerCredentialClaims = {
       v: 1,
+      aud: "sorella-worker",
       sub: workerIdInput.trim(),
       iat: issuedAt,
-      exp: Math.floor((this.now() + ttlMs) / 1_000),
+      exp: Math.floor((now + ttlMs) / 1_000),
       jti: randomUUID()
     };
     const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
@@ -77,7 +80,7 @@ export class WorkerCredentialAuthority {
     if (!claims || typeof claims !== "object" || Array.isArray(claims)) return null;
     const value = claims as Partial<WorkerCredentialClaims>;
     const now = this.now();
-    if (value.v !== 1 || typeof value.sub !== "string" || !value.sub.trim() || value.sub.length > 200 ||
+    if (value.v !== 1 || value.aud !== "sorella-worker" || typeof value.sub !== "string" || !value.sub.trim() || value.sub.length > 200 ||
         !Number.isSafeInteger(value.iat) || !Number.isSafeInteger(value.exp) ||
         typeof value.jti !== "string" || value.jti.length !== 36) return null;
     if (value.iat! > Math.floor(now / 1_000) + 30 || value.exp! <= Math.floor(now / 1_000) ||
