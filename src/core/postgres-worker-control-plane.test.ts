@@ -137,6 +137,30 @@ describe("PostgresWorkerControlPlane", () => {
     expect(pool.connections).toHaveLength(0);
   });
 
+  it("restores a stale offline worker only after validating its active leases", async () => {
+    const statements: string[] = [];
+    const pool = new FakePool((sql) => {
+      statements.push(sql);
+      if (sql.includes("SELECT worker_id, availability") && sql.includes("FOR UPDATE")) {
+        return { rows: [{ worker_id: "worker-1", availability: "offline", stale: true }], rowCount: 1 };
+      }
+      if (sql.includes("SELECT job_id, (lease_expires_at")) {
+        return { rows: [{ job_id: "job-1", lease_valid: true }], rowCount: 1 };
+      }
+      if (sql.includes("UPDATE sorella_workers SET last_heartbeat_at")) return { rows: [], rowCount: 1 };
+      if (sql.includes("UPDATE sorella_build_jobs SET lease_expires_at")) return empty();
+      if (sql.includes("FROM sorella_workers") && sql.includes("ORDER BY worker_id")) {
+        return { rows: [{ ...worker, availability: "online", active_jobs: 1 }], rowCount: 1 };
+      }
+      return empty();
+    });
+    const controlPlane = new PostgresWorkerControlPlane(pool, { heartbeatTimeoutMs: 100 });
+    const recovered = await controlPlane.heartbeat("worker-1", ["job-1"]);
+    expect(recovered.availability).toBe("online");
+    expect(statements.some((sql) => sql.includes("availability = CASE WHEN availability = 'offline' THEN 'online'"))).toBe(true);
+    expect(statements.at(-1)).toBe("COMMIT");
+  });
+
   it("blocks claims while a persistent worker circuit is cooling down", async () => {
     const openWorker = {
       ...worker, consecutive_failures: 3, circuit_open_until: new Date(Date.now() + 60_000),
