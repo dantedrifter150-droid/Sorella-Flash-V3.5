@@ -168,9 +168,9 @@ export class WorkerControlPlane {
       }
       const loadDecision = evaluateWorkerLoad(load);
       worker.lastHeartbeatAt = timestamp;
-      if (load !== undefined) {
-        worker.load = { ...load }; worker.loadReportedAt = timestamp; worker.overloaded = loadDecision.overloaded;
-      }
+      worker.load = load === undefined ? null : { ...load };
+      worker.loadReportedAt = load === undefined ? null : timestamp;
+      worker.overloaded = loadDecision.overloaded;
       if (recovering) { worker.availability = "online"; worker.offlineReason = null; }
       for (const job of owned) job.leaseExpiresAt = timestamp + this.leaseDurationMs;
       return clone(worker);
