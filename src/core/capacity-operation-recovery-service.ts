@@ -57,20 +57,20 @@ export class CapacityOperationRecoveryService {
     return this.lock.runExclusive(this.scopeId, async () => {
       const operations = await this.store.listNonTerminal(this.scopeId, limit);
       if (operations.length === 0) return [];
+      // Reconcile only the oldest operation per pass. Later operations may
+      // depend on its outcome, so one fleet snapshot must never be applied to
+      // multiple journal records as though they were independent mutations.
+      const operation = operations[0];
+      if (!operation) return [];
       const inventory = await this.provider.listWorkers();
-      const results: CapacityRecoveryResult[] = [];
-
-      for (const operation of operations) {
-        const assessment = assessCapacityOperationRecovery(operation, inventory);
-        if (assessment.decision === "mark-applied") {
-          results.push(await this.markApplied(operation, assessment));
-        } else if (assessment.decision === "manual-reconciliation") {
-          results.push(await this.markForReview(operation, assessment));
-        } else {
-          results.push({ operationId: operation.operationId, status: "action-required", assessment });
-        }
+      const assessment = assessCapacityOperationRecovery(operation, inventory);
+      if (assessment.decision === "mark-applied") {
+        return [await this.markApplied(operation, assessment)];
       }
-      return results;
+      if (assessment.decision === "manual-reconciliation") {
+        return [await this.markForReview(operation, assessment)];
+      }
+      return [{ operationId: operation.operationId, status: "action-required", assessment }];
     });
   }
 
