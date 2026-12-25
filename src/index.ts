@@ -43,3 +43,4 @@ export * from "./core/worker-provisioning.js";
 export * from "./core/worker-capacity-lock.js";
 export * from "./core/capacity-operation-store.js";
 export * from "./core/postgres-capacity-operation-store.js";
+export * from "./core/capacity-operation-recovery.js";
