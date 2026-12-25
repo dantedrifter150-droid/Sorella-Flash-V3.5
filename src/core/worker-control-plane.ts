@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { BuildRunnerRequest, BuildRunnerResult } from "./build-verification.js";
 import { classifyBuildFailure } from "./failure-recovery-policy.js";
 import { evaluateWorkerCircuit, recordWorkerCircuitOutcome } from "./worker-circuit-breaker.js";
+import { evaluateWorkerLoad, type WorkerLoadSnapshot } from "./worker-load-protection.js";
 
 export type WorkerAvailability = "online" | "draining" | "offline";
 export type BuildJobStatus = "queued" | "running" | "completed" | "failed";
@@ -21,6 +22,9 @@ export interface WorkerRecord extends WorkerRegistration {
   circuitOpenedUntil?: number | null;
   circuitProbeActive?: boolean;
   offlineReason?: "heartbeat-timeout" | "operator" | null;
+  load?: WorkerLoadSnapshot | null;
+  loadReportedAt?: number | null;
+  overloaded?: boolean;
 }
 
 export interface BuildJobPayload {
@@ -145,7 +149,7 @@ export class WorkerControlPlane {
     });
   }
 
-  async heartbeat(workerIdInput: string, activeJobIds: string[] = []): Promise<WorkerRecord> {
+  async heartbeat(workerIdInput: string, activeJobIds: string[] = [], load?: WorkerLoadSnapshot): Promise<WorkerRecord> {
     return this.exclusive(() => {
       const worker = this.requireWorker(workerIdInput);
       const timestamp = this.now();
@@ -162,7 +166,11 @@ export class WorkerControlPlane {
         [...reported].some((id) => !owned.some((job) => job.id === id))) {
         throw new WorkerControlPlaneError("Worker heartbeat job list does not match active leases.", "LEASE_MISMATCH");
       }
+      const loadDecision = evaluateWorkerLoad(load);
       worker.lastHeartbeatAt = timestamp;
+      if (load !== undefined) {
+        worker.load = { ...load }; worker.loadReportedAt = timestamp; worker.overloaded = loadDecision.overloaded;
+      }
       if (recovering) { worker.availability = "online"; worker.offlineReason = null; }
       for (const job of owned) job.leaseExpiresAt = timestamp + this.leaseDurationMs;
       return clone(worker);
@@ -193,7 +201,7 @@ export class WorkerControlPlane {
       const worker = this.requireWorker(workerIdInput);
       const timestamp = this.now();
       if (worker.availability !== "online" || timestamp - worker.lastHeartbeatAt > this.heartbeatTimeoutMs ||
-        worker.activeJobs >= worker.maxConcurrentJobs) return null;
+        worker.activeJobs >= worker.maxConcurrentJobs || worker.overloaded === true) return null;
       const circuit = evaluateWorkerCircuit({ consecutiveFailures: worker.consecutiveFailures ?? 0,
         openedUntil: worker.circuitOpenedUntil ?? null, probeActive: worker.circuitProbeActive ?? false }, timestamp);
       if (!circuit.allowWork || (circuit.state === "half-open" && worker.activeJobs > 0)) return null;
