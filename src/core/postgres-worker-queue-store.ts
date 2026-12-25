@@ -197,7 +197,7 @@ export class PostgresWorkerQueueStore {
          input.outcome.status === "failed" ? input.outcome.error.slice(0, 2000) : null]
       );
       const classification = input.outcome.status === "failed" ? classifyBuildFailure(input.outcome.error) : null;
-      if (input.outcome.status === "completed" || classification?.category === "permanent") {
+      if (input.outcome.status === "completed" || classification?.category !== "transient") {
         await connection.query(
           `UPDATE sorella_workers SET active_jobs = GREATEST(0, active_jobs - 1),
              consecutive_failures = CASE WHEN $2 THEN 0 ELSE consecutive_failures END,
@@ -258,7 +258,11 @@ export class PostgresWorkerQueueStore {
            updated_at = clock_timestamp() WHERE job_id = $1`, [job.job_id, status]
         );
         await connection.query(
-          "UPDATE sorella_workers SET active_jobs = GREATEST(0, active_jobs - 1) WHERE worker_id = $1",
+          `UPDATE sorella_workers SET active_jobs = GREATEST(0, active_jobs - 1),
+             consecutive_failures = consecutive_failures + 1,
+             circuit_open_until = CASE WHEN consecutive_failures + 1 >= 3
+               THEN clock_timestamp() + interval '30 seconds' ELSE NULL END,
+             circuit_probe_active = false WHERE worker_id = $1`,
           [job.worker_id]
         );
         if (status === "queued") requeued++; else failed++;
