@@ -41,3 +41,5 @@ export * from "./core/postgres-adaptive-capacity-state-store.js";
 export * from "./core/adaptive-capacity-coordinator.js";
 export * from "./core/worker-provisioning.js";
 export * from "./core/worker-capacity-lock.js";
+export * from "./core/capacity-operation-store.js";
+export * from "./core/postgres-capacity-operation-store.js";
