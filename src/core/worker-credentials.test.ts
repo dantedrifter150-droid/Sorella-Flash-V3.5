@@ -16,7 +16,7 @@ describe("WorkerCredentialAuthority", () => {
     const token = authority.issue("worker-east");
     const parts = token.split(".");
     const signature = parts[2]!;
-    parts[2] = (signature[0] === "A" ? "B" : "A") + signature.slice(1);
+    parts[3] = (signature[0] === "A" ? "B" : "A") + signature.slice(1);
     expect(authority.verify(parts.join("."))).toBeNull();
     expect(authority.verify("not-a-worker-token")).toBeNull();
     expect(authority.verify(token + ".extra")).toBeNull();
@@ -38,6 +38,40 @@ describe("WorkerCredentialAuthority", () => {
     expect(() => new WorkerCredentialAuthority("s".repeat(48), {
       defaultTtlMs: 60 * 60_000, maxTtlMs: 30 * 60_000
     })).toThrow(/lifetime configuration is invalid/);
+  });
+
+  it("supports overlapping signing keys during credential rotation", () => {
+    const oldSecret = "o".repeat(48);
+    const newSecret = "n".repeat(48);
+    const oldAuthority = new WorkerCredentialAuthority(oldSecret, {
+      keyId: "worker-key-old", now: () => 100_000
+    });
+    const oldToken = oldAuthority.issue("worker-east");
+    const rotatedAuthority = new WorkerCredentialAuthority(newSecret, {
+      keyId: "worker-key-new",
+      previousKeys: [{ keyId: "worker-key-old", secret: oldSecret }],
+      now: () => 100_000
+    });
+    const newToken = rotatedAuthority.issue("worker-east");
+    expect(newToken.split(".")[1]).toBe("worker-key-new");
+    expect(rotatedAuthority.verify(oldToken)).toEqual({ workerId: "worker-east" });
+    expect(rotatedAuthority.verify(newToken)).toEqual({ workerId: "worker-east" });
+    expect(oldAuthority.verify(newToken)).toBeNull();
+
+    const retiredAuthority = new WorkerCredentialAuthority(newSecret, {
+      keyId: "worker-key-new", now: () => 100_000
+    });
+    expect(retiredAuthority.verify(oldToken)).toBeNull();
+    expect(retiredAuthority.verify(newToken)).toEqual({ workerId: "worker-east" });
+  });
+
+  it("rejects duplicate or weak previous signing keys", () => {
+    expect(() => new WorkerCredentialAuthority("n".repeat(48), {
+      keyId: "same", previousKeys: [{ keyId: "same", secret: "o".repeat(48) }]
+    })).toThrow(/unique and valid/);
+    expect(() => new WorkerCredentialAuthority("n".repeat(48), {
+      previousKeys: [{ keyId: "old", secret: "short" }]
+    })).toThrow(/at least 32 bytes/);
   });
 
   it("rejects non-Bearer authorization headers", async () => {
