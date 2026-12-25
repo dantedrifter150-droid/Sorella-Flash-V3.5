@@ -33,7 +33,7 @@ export class PostgresWorkerQueueStore {
            last_heartbeat_at = clock_timestamp()
          RETURNING worker_id, max_concurrent_jobs, labels, availability, active_jobs,
                    consecutive_failures, circuit_open_until, circuit_probe_active, offline_reason,
-                   offline_reason, extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
+                   extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
                    extract(epoch from registered_at) * 1000 AS registered_ms`,
         [input.workerId, input.maxConcurrentJobs, JSON.stringify(input.labels ?? [])]
       );
@@ -49,7 +49,7 @@ export class PostgresWorkerQueueStore {
            offline_reason = CASE WHEN $2 = 'offline' THEN 'operator' ELSE NULL END,
            last_heartbeat_at = clock_timestamp()
          WHERE worker_id = $1 AND ($2 <> 'offline' OR active_jobs = 0)
-         RETURNING worker_id, max_concurrent_jobs, labels, availability, active_jobs,
+         RETURNING worker_id, max_concurrent_jobs, labels, availability, active_jobs, offline_reason,
                    extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
                    extract(epoch from registered_at) * 1000 AS registered_ms`,
         [workerId, availability]
@@ -144,7 +144,7 @@ export class PostgresWorkerQueueStore {
     } finally { connection.release(); }
   }
 
-  async heartbeat(workerId: string, activeJobIds: string[], leaseDurationMs: number, heartbeatTimeoutMs = 30_000): Promise<void> {
+  async heartbeat(workerId: string, activeJobIds: string[], leaseDurationMs: number): Promise<void> {
     const connection = await this.pool.connect();
     try {
       await connection.query("BEGIN");
