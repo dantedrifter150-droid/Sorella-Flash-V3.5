@@ -64,6 +64,42 @@ describe("SorellaWorkerAgent", () => {
     expect(calls.some((url) => url.endsWith("/fail"))).toBe(true);
   });
 
+  it("waits for an in-flight heartbeat and refuses success settlement when it fails", async () => {
+    let resolveHeartbeat!: (value: ReturnType<typeof response>) => void;
+    const heartbeatPending = new Promise<ReturnType<typeof response>>((resolve) => { resolveHeartbeat = resolve; });
+    let finishRunner!: (value: BuildRunnerResult) => void;
+    let heartbeatCalls = 0;
+    let completeCalled = false;
+    let failCalled = false;
+    const fetch: WorkerFetch = async (url) => {
+      if (url.endsWith("/claim")) return response({ lease });
+      if (url.endsWith("/heartbeat")) {
+        heartbeatCalls += 1;
+        return heartbeatPending;
+      }
+      if (url.endsWith("/complete")) completeCalled = true;
+      if (url.endsWith("/fail")) failCalled = true;
+      return response({ job: {} });
+    };
+    const runner: IsolatedBuildRunner = {
+      run: () => new Promise<BuildRunnerResult>((resolve) => { finishRunner = resolve; })
+    };
+    const agent = new SorellaWorkerAgent({
+      baseUrl: "https://workers.example.test", workerId: "worker-a",
+      credential: () => "short-lived-secret", fetch, runner,
+      pollIntervalMs: 100, heartbeatIntervalMs: 100, requestTimeoutMs: 1_000
+    });
+    const execution = agent.runOnce();
+    await vi.waitFor(() => expect(heartbeatCalls).toBe(1));
+    finishRunner({ exitCode: 0, stdout: "built", stderr: "", durationMs: 25 });
+    await Promise.resolve();
+    expect(completeCalled).toBe(false);
+    resolveHeartbeat(response({ error: "temporarily unavailable" }, 503));
+    await expect(execution).resolves.toBe(true);
+    expect(completeCalled).toBe(false);
+    expect(failCalled).toBe(true);
+  });
+
   it("rejects non-HTTPS remote API endpoints", () => {
     const { runner } = makeRunner();
     expect(() => new SorellaWorkerAgent({
