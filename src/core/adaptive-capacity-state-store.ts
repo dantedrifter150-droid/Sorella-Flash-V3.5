@@ -12,7 +12,7 @@ export interface StoredAdaptiveCapacityState {
 
 export interface AdaptiveCapacityStateStore {
   get(scopeId: string): Promise<StoredAdaptiveCapacityState | null>;
-  save(record: StoredAdaptiveCapacityState): Promise<void>;
+  save(record: StoredAdaptiveCapacityState, expectedRevision?: number): Promise<void>;
   delete(scopeId: string): Promise<void>;
 }
 
@@ -55,8 +55,13 @@ export class InMemoryAdaptiveCapacityStateStore implements AdaptiveCapacityState
     const record = this.records.get(validateScopeId(scopeId));
     return record ? structuredClone(record) : null;
   }
-  async save(record: StoredAdaptiveCapacityState): Promise<void> {
+  async save(record: StoredAdaptiveCapacityState, expectedRevision?: number): Promise<void> {
     validateRecord(record);
+    const current = this.records.get(record.scopeId);
+    if (expectedRevision !== undefined && (current?.revision ?? -1) !== expectedRevision) {
+      throw new Error("Adaptive capacity state revision conflict.");
+    }
+    if (current && record.revision <= current.revision) throw new Error("Adaptive capacity revision must increase.");
     this.records.set(record.scopeId, structuredClone(record));
   }
   async delete(scopeId: string): Promise<void> {
@@ -91,8 +96,13 @@ export class JsonFileAdaptiveCapacityStateStore implements AdaptiveCapacityState
     }
   }
 
-  async save(record: StoredAdaptiveCapacityState): Promise<void> {
+  async save(record: StoredAdaptiveCapacityState, expectedRevision?: number): Promise<void> {
     validateRecord(record);
+    const current = await this.get(record.scopeId);
+    if (expectedRevision !== undefined && (current?.revision ?? -1) !== expectedRevision) {
+      throw new Error("Adaptive capacity state revision conflict.");
+    }
+    if (current && record.revision <= current.revision) throw new Error("Adaptive capacity revision must increase.");
     await mkdir(this.rootDirectory, { recursive: true });
     const destination = this.filePath(record.scopeId);
     const temporary = `${destination}.${randomUUID()}.tmp`;
