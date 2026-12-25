@@ -47,6 +47,7 @@ describe("WorkerAgentPool", () => {
       createAgent(workerId) {
         return { async run(signal) {
           if (workerId === "worker-a") throw new Error("agent crashed");
+          if (signal.aborted) { siblingStopped = true; return; }
           await new Promise<void>((resolve) => signal.addEventListener("abort", () => { siblingStopped = true; resolve(); }, { once: true }));
         } };
       }
@@ -55,3 +56,4 @@ describe("WorkerAgentPool", () => {
     expect(siblingStopped).toBe(true);
   });
 });
+
