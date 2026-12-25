@@ -121,7 +121,9 @@ export class WorkerControlPlane {
         workerId, maxConcurrentJobs: input.maxConcurrentJobs,
         ...(input.labels ? { labels: [...new Set(input.labels.map((label) => requiredText(label, "Worker label")))] } : {}),
         availability: existing?.availability === "draining" ? "draining" : "online",
-        activeJobs: existing?.activeJobs ?? 0, lastHeartbeatAt: timestamp, registeredAt: existing?.registeredAt ?? timestamp,\n        consecutiveFailures: existing?.consecutiveFailures ?? 0, circuitOpenedUntil: existing?.circuitOpenedUntil ?? null,\n        circuitProbeActive: existing?.circuitProbeActive ?? false
+        activeJobs: existing?.activeJobs ?? 0, lastHeartbeatAt: timestamp, registeredAt: existing?.registeredAt ?? timestamp,
+        consecutiveFailures: existing?.consecutiveFailures ?? 0, circuitOpenedUntil: existing?.circuitOpenedUntil ?? null,
+        circuitProbeActive: existing?.circuitProbeActive ?? false
       };
       this.workers.set(workerId, record);
       return clone(record);
