@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { SorellaWorkerAgent, type WorkerFetch } from "./worker-agent.js";
+import { calculateWorkerErrorBackoffMs, SorellaWorkerAgent, type WorkerFetch } from "./worker-agent.js";
 import type { BuildRunnerRequest, BuildRunnerResult, IsolatedBuildRunner } from "./build-verification.js";
 
 const payload = {
@@ -22,6 +22,22 @@ function makeAgent(fetch: WorkerFetch, runner: IsolatedBuildRunner, onEvent = vi
     pollIntervalMs: 100, heartbeatIntervalMs: 10_000, requestTimeoutMs: 1_000
   });
 }
+
+describe("worker retry backoff", () => {
+  it("uses bounded exponential delays with jitter", () => {
+    expect(calculateWorkerErrorBackoffMs(1_000, 1, 10_000, 1)).toBe(1_000);
+    expect(calculateWorkerErrorBackoffMs(1_000, 2, 10_000, 1)).toBe(2_000);
+    expect(calculateWorkerErrorBackoffMs(1_000, 3, 10_000, 1)).toBe(4_000);
+    expect(calculateWorkerErrorBackoffMs(1_000, 8, 10_000, 1)).toBe(10_000);
+    expect(calculateWorkerErrorBackoffMs(1_000, 1, 10_000, 0)).toBe(500);
+  });
+
+  it("rejects invalid retry configuration", () => {
+    expect(() => calculateWorkerErrorBackoffMs(10, 1, 10_000)).toThrow(/inputs are invalid/);
+    expect(() => calculateWorkerErrorBackoffMs(1_000, 0, 10_000)).toThrow(/inputs are invalid/);
+    expect(() => calculateWorkerErrorBackoffMs(1_000, 1, 10_000, Number.NaN)).toThrow(/inputs are invalid/);
+  });
+});
 
 describe("SorellaWorkerAgent", () => {
   it("claims, executes in the injected isolated runner, and reports completion", async () => {
