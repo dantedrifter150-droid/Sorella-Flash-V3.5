@@ -20,6 +20,7 @@ export interface WorkerRecord extends WorkerRegistration {
   consecutiveFailures?: number;
   circuitOpenedUntil?: number | null;
   circuitProbeActive?: boolean;
+  offlineReason?: "heartbeat-timeout" | "operator" | null;
 }
 
 export interface BuildJobPayload {
@@ -120,10 +121,11 @@ export class WorkerControlPlane {
       const record: WorkerRecord = {
         workerId, maxConcurrentJobs: input.maxConcurrentJobs,
         ...(input.labels ? { labels: [...new Set(input.labels.map((label) => requiredText(label, "Worker label")))] } : {}),
-        availability: existing?.availability === "draining" ? "draining" : "online",
+        availability: existing?.availability === "draining" ? "draining" :
+          existing?.offlineReason === "operator" ? "offline" : "online",
         activeJobs: existing?.activeJobs ?? 0, lastHeartbeatAt: timestamp, registeredAt: existing?.registeredAt ?? timestamp,
         consecutiveFailures: existing?.consecutiveFailures ?? 0, circuitOpenedUntil: existing?.circuitOpenedUntil ?? null,
-        circuitProbeActive: existing?.circuitProbeActive ?? false
+        circuitProbeActive: existing?.circuitProbeActive ?? false, offlineReason: existing?.offlineReason ?? null
       };
       this.workers.set(workerId, record);
       return clone(record);
@@ -137,6 +139,7 @@ export class WorkerControlPlane {
         throw new WorkerControlPlaneError("Workers cannot go offline while active jobs remain.", "WORKER_HAS_ACTIVE_JOBS");
       }
       worker.availability = availability;
+      worker.offlineReason = availability === "offline" ? "operator" : null;
       worker.lastHeartbeatAt = this.now();
       return clone(worker);
     });
@@ -147,7 +150,7 @@ export class WorkerControlPlane {
       const worker = this.requireWorker(workerIdInput);
       const timestamp = this.now();
       const recovering = worker.availability === "offline";
-      if (recovering && timestamp - worker.lastHeartbeatAt <= this.heartbeatTimeoutMs) {
+      if (recovering && worker.offlineReason !== "heartbeat-timeout") {
         throw new WorkerControlPlaneError("A manually offline worker must be explicitly re-enabled.", "WORKER_MANUALLY_OFFLINE");
       }
       const owned = [...this.jobs.values()].filter((job) => job.status === "running" && job.workerId === worker.workerId);
@@ -160,7 +163,7 @@ export class WorkerControlPlane {
         throw new WorkerControlPlaneError("Worker heartbeat job list does not match active leases.", "LEASE_MISMATCH");
       }
       worker.lastHeartbeatAt = timestamp;
-      if (recovering) worker.availability = "online";
+      if (recovering) { worker.availability = "online"; worker.offlineReason = null; }
       for (const job of owned) job.leaseExpiresAt = timestamp + this.leaseDurationMs;
       return clone(worker);
     });
@@ -252,6 +255,7 @@ export class WorkerControlPlane {
       for (const worker of this.workers.values()) {
         if (worker.availability !== "offline" && timestamp - worker.lastHeartbeatAt > this.heartbeatTimeoutMs) {
           worker.availability = "offline";
+          worker.offlineReason = "heartbeat-timeout";
           offlineWorkers += 1;
         }
       }
