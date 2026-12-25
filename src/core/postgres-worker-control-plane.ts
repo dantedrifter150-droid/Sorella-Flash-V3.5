@@ -142,6 +142,8 @@ export class PostgresWorkerControlPlane {
       const result = await connection.query<WorkerRow>(
         `SELECT worker_id, max_concurrent_jobs, labels, availability, active_jobs,
          consecutive_failures, circuit_open_until, circuit_probe_active, offline_reason,
+         load_cpu_percent, load_memory_percent,
+         extract(epoch from load_reported_at) * 1000 AS load_reported_at_ms,
          extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
          extract(epoch from registered_at) * 1000 AS registered_ms
          FROM sorella_workers ORDER BY worker_id`
