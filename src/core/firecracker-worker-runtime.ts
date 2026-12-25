@@ -25,7 +25,7 @@ export interface FirecrackerWorkerLease { sessionId: string; workerId: string; }
 export interface FirecrackerWorkerControlPlane {
   createMicroVm(spec: FirecrackerWorkerSpec): Promise<FirecrackerWorkerLease>;
   writeProjectFiles(lease: FirecrackerWorkerLease, files: BuildRunnerRequest["files"]): Promise<void>;
-  prepareDependencies(sessionId: string, policy: { mode: "preloaded-cache-only"; network: "none" }): Promise<void>;
+  prepareDependencies(lease: FirecrackerWorkerLease, policy: { mode: "preloaded-cache-only"; network: "none" }): Promise<void>;
   execute(lease: FirecrackerWorkerLease, command: SandboxCommand): Promise<BuildRunnerResult>;
   destroyMicroVm(lease: FirecrackerWorkerLease): Promise<void>;
   quarantineMicroVm(lease: FirecrackerWorkerLease, reason: string): Promise<void>;
@@ -103,11 +103,12 @@ export class FirecrackerSandboxRuntime implements SandboxRuntime {
 
   async destroy(session: SandboxSession): Promise<void> {
     const lease = this.requireActiveLease(session);
+    const workerLease = { sessionId: session.id, workerId: lease.workerId };
     lease.state = "closing";
-    try { await this.controlPlane.destroyMicroVm(this.toWorkerLease(session)); this.leases.delete(session.id); }
+    try { await this.controlPlane.destroyMicroVm(workerLease); this.leases.delete(session.id); }
     catch (destroyError) {
       try {
-        await this.controlPlane.quarantineMicroVm(this.toWorkerLease(session), "MicroVM destruction failed; isolate worker for operator cleanup.");
+        await this.controlPlane.quarantineMicroVm(workerLease, "MicroVM destruction failed; isolate worker for operator cleanup.");
         this.leases.delete(session.id);
       } catch (quarantineError) {
         throw new FirecrackerRuntimeError("MicroVM destruction and quarantine failed; lease retained for operator intervention.",
