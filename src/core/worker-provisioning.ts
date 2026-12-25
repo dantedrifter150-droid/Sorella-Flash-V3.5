@@ -1,4 +1,5 @@
 import type { AdaptiveCapacityResult } from "./adaptive-capacity.js";
+import type { WorkerCapacityLock } from "./worker-capacity-lock.js";
 
 export type ProvisionedWorkerAvailability = "online" | "draining" | "offline";
 
@@ -39,6 +40,8 @@ export interface WorkerProvisioningProvider {
 
 export interface WorkerCapacityActuatorOptions {
   provider: WorkerProvisioningProvider;
+  lock: WorkerCapacityLock;
+  scopeId: string;
   profile: string;
   labels?: readonly string[];
 }
@@ -66,11 +69,15 @@ export interface WorkerCapacityApplyResult {
  */
 export class WorkerCapacityActuator {
   private readonly provider: WorkerProvisioningProvider;
+  private readonly lock: WorkerCapacityLock;
+  private readonly scopeId: string;
   private readonly profile: string;
   private readonly labels: readonly string[];
 
   constructor(options: WorkerCapacityActuatorOptions) {
-    if (!options || !options.provider ||
+    if (!options || !options.provider || !options.lock ||
+        typeof options.lock.runExclusive !== "function" ||
+        typeof options.scopeId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(options.scopeId) ||
         typeof options.provider.listWorkers !== "function" ||
         typeof options.provider.provision !== "function" ||
         typeof options.provider.drain !== "function" ||
@@ -79,6 +86,8 @@ export class WorkerCapacityActuator {
       throw new Error("Worker capacity actuator requires a valid provider and worker profile.");
     }
     this.provider = options.provider;
+    this.lock = options.lock;
+    this.scopeId = options.scopeId;
     this.profile = options.profile.trim();
     this.labels = [...(options.labels ?? [])];
     if (this.labels.some((label) => typeof label !== "string" || !label.trim())) {
@@ -88,6 +97,10 @@ export class WorkerCapacityActuator {
 
   async apply(request: WorkerCapacityApplyRequest): Promise<WorkerCapacityApplyResult> {
     validateApplyRequest(request);
+    return this.lock.runExclusive(this.scopeId, () => this.applyLocked(request));
+  }
+
+  private async applyLocked(request: WorkerCapacityApplyRequest): Promise<WorkerCapacityApplyResult> {
     const { evaluation, operationId, minWorkers, maxWorkers } = request;
     const inventory = await this.readInventory();
     if (inventory.length !== evaluation.currentWorkers) {
