@@ -73,6 +73,28 @@ describe("WorkerCapacityActuator", () => {
     });
   });
 
+  it("rejects non-canonical worker IDs in provider inventory before mutation", async () => {
+    const provider = new FakeProvider([{ workerId: " worker-a ", availability: "online", activeJobs: 0 }]);
+    const actuator = new WorkerCapacityActuator(options(provider));
+    await expect(actuator.apply({
+      operationId: "capacity-110", evaluation: evaluation("scale-up", 1, 2, 1), minWorkers: 1, maxWorkers: 5
+    })).rejects.toThrow(/malformed or duplicate/);
+    expect(provider.provisionCalls).toHaveLength(0);
+  });
+
+  it("rejects non-canonical IDs returned by provisioning", async () => {
+    const provider = new FakeProvider([{ workerId: "worker-a", availability: "online", activeJobs: 0 }]);
+    provider.provision = async (request) => {
+      provider.provisionCalls.push(request);
+      provider.workers.push({ workerId: "worker-b", availability: "online", activeJobs: 0 });
+      return [" worker-b "];
+    };
+    const actuator = new WorkerCapacityActuator(options(provider));
+    await expect(actuator.apply({
+      operationId: "capacity-111", evaluation: evaluation("scale-up", 1, 2, 1), minWorkers: 1, maxWorkers: 5
+    })).rejects.toThrow(/invalid or incomplete/);
+  });
+
   it("rejects a provider that reports a pre-existing worker as newly provisioned", async () => {
     const provider = new FakeProvider([{ workerId: "worker-a", availability: "online", activeJobs: 0 }]);
     provider.provision = async (request) => {
