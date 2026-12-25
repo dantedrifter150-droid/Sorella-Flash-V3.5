@@ -1,5 +1,5 @@
 import type { AdaptiveCapacityState } from "./adaptive-capacity.js";
-import type { AdaptiveCapacityRevisionConflictError, AdaptiveCapacityStateStore, StoredAdaptiveCapacityState } from "./adaptive-capacity-state-store.js";
+import { AdaptiveCapacityRevisionConflictError, type AdaptiveCapacityStateStore, type StoredAdaptiveCapacityState } from "./adaptive-capacity-state-store.js";
 import type { SqlPool } from "./postgres-worker-queue-store.js";
 
 /** Shared PostgreSQL state with optimistic revision checks for concurrent orchestrators. */
