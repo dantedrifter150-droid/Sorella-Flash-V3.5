@@ -147,8 +147,8 @@ describe("WorkerControlPlane", () => {
     let now = 1_000;
     const plane = new WorkerControlPlane({ now: () => now, maxAttempts: 10 });
     await plane.registerWorker({ workerId: "worker-a", maxConcurrentJobs: 1 });
+    const job = await plane.enqueue(payload, "circuit-repeated-failures");
     for (let index = 0; index < 3; index++) {
-      const job = await plane.enqueue(payload, `circuit-${index}`);
       const lease = await plane.claimNext("worker-a");
       expect(lease?.jobId).toBe(job.id);
       const failed = await plane.fail("worker-a", job.id, lease!.leaseToken, "ETIMEDOUT contacting build registry");
