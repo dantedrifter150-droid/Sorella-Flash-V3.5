@@ -122,7 +122,7 @@ function assertOutcomeSupported(
 
   const restoredBaseline = inventory.length === operation.previousWorkers &&
     (delta > 0
-      ? changed.every((id) => !ids.has(id))
+      ? changed.length === delta && changed.every((id) => !ids.has(id))
       : delta < 0
         ? changed.length === Math.abs(delta) &&
           changed.every((id) => ids.get(id)?.availability === "online")
