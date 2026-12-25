@@ -1,4 +1,5 @@
 import type { ProjectFile } from "./contracts.js";
+import { normalizeProjectPath } from "./change-set.js";
 
 export type BuildVerificationStatus = "passed" | "failed" | "not_run";
 
