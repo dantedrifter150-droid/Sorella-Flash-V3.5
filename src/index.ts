@@ -23,3 +23,5 @@ export * from "./core/worker-http-handler.js";
 export * from "./core/worker-agent.js";
 export * from "./core/worker-maintenance-agent.js";
 export * from "./core/worker-agent-pool.js";
+
+export * from "./core/worker-scheduler.js";
