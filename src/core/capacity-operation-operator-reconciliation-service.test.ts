@@ -91,12 +91,15 @@ describe("CapacityOperationOperatorReconciliationService", () => {
 
   it("requires a review state and meaningful operator evidence", async () => {
     const store = new InMemoryCapacityOperationStore();
-    await store.create(record({ phase: "provisioning" }));
+    await store.create(record());
     const reconciler = service(store, provider([worker("worker-a"), worker("worker-b")]));
     await expect(reconciler.resolve({
       operationId: "op-review", expectedRevision: 0, outcome: "applied", evidence: "Looks good."
     })).rejects.toThrow(/10–1800/);
-    await expect(reconciler.resolve({
+
+    const activeStore = new InMemoryCapacityOperationStore();
+    await activeStore.create(record({ phase: "provisioning" }));
+    await expect(service(activeStore, provider([worker("worker-a"), worker("worker-b")])).resolve({
       operationId: "op-review", expectedRevision: 0, outcome: "applied",
       evidence: "Provider confirms success and all workers are present."
     })).rejects.toThrow(/needs-reconciliation/);
