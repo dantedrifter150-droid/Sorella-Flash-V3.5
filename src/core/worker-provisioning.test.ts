@@ -61,6 +61,24 @@ class FakeProvider implements WorkerProvisioningProvider {
 const options = (provider: FakeProvider) => ({ provider, lock: new InMemoryWorkerCapacityLock(), scopeId: "test-fleet", profile: "firecracker-build-small", labels: ["build"] });
 
 describe("WorkerCapacityActuator", () => {
+  it("rejects malformed label configuration instead of leaking a runtime type error", () => {
+    const provider = new FakeProvider([]);
+    expect(() => new WorkerCapacityActuator({
+      ...options(provider), labels: "build" as unknown as readonly string[]
+    })).toThrow(/provided as an array/);
+  });
+
+  it("normalizes and isolates labels from later caller mutation", async () => {
+    const provider = new FakeProvider([]);
+    const labels = [" build "];
+    const actuator = new WorkerCapacityActuator({ ...options(provider), labels });
+    labels[0] = "changed";
+    await actuator.apply({
+      operationId: "capacity-112", evaluation: evaluation("scale-up", 0, 1, 1), minWorkers: 0, maxWorkers: 2
+    });
+    expect(provider.provisionCalls[0]?.labels).toEqual(["build"]);
+  });
+
   it("provisions the exact scale-up delta with a stable idempotency key and verifies inventory", async () => {
     const provider = new FakeProvider([{ workerId: "worker-a", availability: "online", activeJobs: 0 }]);
     const actuator = new WorkerCapacityActuator(options(provider));
