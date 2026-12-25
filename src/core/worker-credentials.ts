@@ -13,6 +13,7 @@ export interface WorkerCredentialOptions {
   maxTtlMs?: number;
   keyId?: string;
   previousKeys?: WorkerCredentialKey[];
+  isCredentialRevoked?: (credentialId: string) => Promise<boolean>;
 }
 
 interface WorkerCredentialClaims {
@@ -34,6 +35,7 @@ export class WorkerCredentialAuthority {
   private readonly now: () => number;
   private readonly defaultTtlMs: number;
   private readonly maxTtlMs: number;
+  private readonly isCredentialRevoked?: (credentialId: string) => Promise<boolean>;
 
   constructor(secret: string | Uint8Array, options: WorkerCredentialOptions = {}) {
     this.activeKeyId = options.keyId ?? "primary";
@@ -43,6 +45,7 @@ export class WorkerCredentialAuthority {
     this.now = options.now ?? Date.now;
     this.defaultTtlMs = options.defaultTtlMs ?? 5 * 60_000;
     this.maxTtlMs = options.maxTtlMs ?? 15 * 60_000;
+    this.isCredentialRevoked = options.isCredentialRevoked;
     if (!Number.isSafeInteger(this.maxTtlMs) || this.maxTtlMs < 1_000 || this.maxTtlMs > 60 * 60_000 ||
         !Number.isSafeInteger(this.defaultTtlMs) || this.defaultTtlMs < 1_000 || this.defaultTtlMs > this.maxTtlMs) {
       throw new Error("Worker credential lifetime configuration is invalid.");
@@ -73,6 +76,11 @@ export class WorkerCredentialAuthority {
   }
 
   verify(token: string): WorkerIdentity | null {
+    const claims = this.verifyClaims(token);
+    return claims ? { workerId: claims.sub } : null;
+  }
+
+  private verifyClaims(token: string): WorkerCredentialClaims | null {
     if (typeof token !== "string" || token.length < 40 || token.length > 8_192) return null;
     const parts = token.split(".");
     if (parts.length !== 4 || parts[0] !== "s1" || !/^[A-Za-z0-9_-]{1,64}$/.test(parts[1]!) ||
@@ -98,7 +106,7 @@ export class WorkerCredentialAuthority {
     if (value.iat! > Math.floor(now / 1_000) + 30 || value.exp! <= Math.floor(now / 1_000) ||
         value.exp! <= value.iat! || value.exp! - value.iat! > Math.ceil(this.maxTtlMs / 1_000) + 1) return null;
 
-    return { workerId: value.sub };
+    return value as WorkerCredentialClaims;
   }
 
   private addKey(keyId: string, secret: string | Uint8Array): void {
@@ -113,6 +121,16 @@ export class WorkerCredentialAuthority {
   async authenticate(request: IncomingMessage): Promise<WorkerIdentity | null> {
     const authorization = request.headers.authorization;
     if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) return null;
-    return this.verify(authorization.slice(7));
+    const claims = this.verifyClaims(authorization.slice(7));
+    if (!claims) return null;
+    if (this.isCredentialRevoked) {
+      try {
+        if (await this.isCredentialRevoked(claims.jti)) return null;
+      } catch {
+        // Fail closed: revocation-store outages must never authenticate a token.
+        return null;
+      }
+    }
+    return { workerId: claims.sub };
   }
 }
