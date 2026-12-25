@@ -31,6 +31,66 @@ npm test
 
 The repository currently exposes type-check and test scripts. It does not currently define a production start command or a complete hosted deployment entry point.
 
+
+## Run the local API server
+
+A runnable, single-owner development API is now included. It connects the existing build pipeline to an OpenAI-compatible model endpoint and stores projects, tasks, previews, and applications as local JSON files. It is intended for local evaluation, not public multi-tenant deployment.
+
+1. Use Node.js 22 or newer and install dependencies:
+
+   ```bash
+   npm ci
+   ```
+
+2. Copy `.env.example` to your environment configuration and set:
+   - `SORELLA_API_TOKEN`: a random secret of at least 32 characters.
+   - `MODEL_API_ENDPOINT`: the provider's full OpenAI-compatible chat-completions URL.
+   - `MODEL_API_KEY`: the provider API key.
+   - `MODEL_NAME`: a model supported by that endpoint.
+
+   The server does not load `.env` files automatically. Export these variables in your shell or configure them in your process manager. Never commit real credentials.
+
+3. Compile and start:
+
+   ```bash
+   npm run build
+   npm start
+   ```
+
+   The server listens on `http://127.0.0.1:8787` by default. Keep the default localhost binding for local use. Setting `HOST` to a public interface does not make this a production-secure service.
+
+4. Create a project:
+
+   ```bash
+   curl -X POST http://127.0.0.1:8787/v1/projects \
+     -H "Authorization: Bearer $SORELLA_API_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{"name":"My first Sorella project","files":[{"path":"index.html","content":"<!doctype html><html><head><title>My site</title></head><body><h1>Hello from Sorella</h1></body></html>"}]}'
+   ```
+
+   Save the returned project `id`.
+
+5. Ask Sorella to prepare a build preview:
+
+   ```bash
+   curl -X POST http://127.0.0.1:8787/v1/builds \
+     -H "Authorization: Bearer $SORELLA_API_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{"projectId":"YOUR_PROJECT_ID","prompt":"Improve the homepage with a polished responsive layout"}'
+   ```
+
+   Review the returned `build.preview.changes`. The build endpoint prepares changes; it does not silently write them into the project.
+
+6. Apply only after reviewing the preview. Send its `previewId` to `POST /v1/previews/{previewId}/apply` with `explicitlyApproved: true` and the returned `baseRevision` as `expectedRevision`. The API also supports project reads and revision-checked rollback.
+
+### Current limits of this runnable server
+
+- One local owner token and one Node.js process; it is not multi-tenant authentication or authorization.
+- JSON files on local disk; not PostgreSQL-backed, replicated, or suitable for concurrent multi-instance deployment.
+- The model provider must be configured by the operator. Model output is validated and returned as a reviewable change preview.
+- It does not yet execute generated websites, connect a live build worker, or enforce Firecracker isolation. Those remain staging/deployment work.
+- Keep it bound to localhost. Do not expose it directly to the internet or put real customer data in it.
+
 ## Database migrations
 
 SQL migrations are in [migrations/](migrations/). Apply only the migrations required by the adapters you enable, using a reviewed database migration process. In particular:
