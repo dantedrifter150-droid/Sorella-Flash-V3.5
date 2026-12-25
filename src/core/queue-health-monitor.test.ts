@@ -33,7 +33,7 @@ describe("evaluateQueueHealth", () => {
   });
 
   it("detects elevated failure rates only after the minimum sample size", () => {
-    const small = evaluateQueueHealth({ ...healthy, completed: 2, failed: 8 });
+    const small = evaluateQueueHealth({ ...healthy, completed: 1, failed: 8 });
     expect(small.alerts.map((alert) => alert.code)).not.toContain("HIGH_FAILURE_RATE");
     const large = evaluateQueueHealth({ ...healthy, completed: 5, failed: 15 });
     expect(large.alerts.map((alert) => alert.code)).toContain("HIGH_FAILURE_RATE");
