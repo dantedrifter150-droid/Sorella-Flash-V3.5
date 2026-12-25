@@ -215,7 +215,9 @@ export class BuildVerificationService {
         issues.push("Every project file must contain a string path and content.");
         continue;
       }
-      if (file.path.startsWith("/") || file.path.includes("\\") || file.path.split("/").some((part) => !part || part === "." || part === "..")) {
+      try {
+        normalizeProjectPath(file.path);
+      } catch {
         issues.push(`Unsafe project path: ${file.path}`);
       }
       if (seen.has(file.path)) issues.push(`Duplicate project path: ${file.path}`);
