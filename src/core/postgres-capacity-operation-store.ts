@@ -61,6 +61,9 @@ export class PostgresCapacityOperationStore implements CapacityOperationStore {
         (next.lastError !== null && (typeof next.lastError !== "string" || next.lastError.length > 2000))) {
       throw new Error("Capacity operation transition is invalid.");
     }
+    const current = await this.get(scopeId, operationId);
+    if (!current || current.revision !== expectedRevision) throw new CapacityOperationRevisionConflictError();
+    if (!isAllowedTransition(current.phase, next.phase)) throw new Error("Capacity operation phase transition is not allowed.");
     const connection = await this.pool.connect();
     try {
       const result = await connection.query<OperationRow>(
@@ -106,6 +109,19 @@ function validateIds(scopeId: string, operationId: string): void {
 
 function validPhase(value: unknown): value is CapacityOperationRecord["phase"] {
   return ["planned", "provisioning", "draining", "terminating", "applied", "needs-reconciliation", "failed"].includes(String(value));
+}
+
+function isAllowedTransition(from: CapacityOperationRecord["phase"], to: CapacityOperationRecord["phase"]): boolean {
+  const allowed: Record<CapacityOperationRecord["phase"], readonly CapacityOperationRecord["phase"][]> = {
+    planned: ["provisioning", "draining", "failed", "needs-reconciliation"],
+    provisioning: ["applied", "failed", "needs-reconciliation"],
+    draining: ["terminating", "failed", "needs-reconciliation"],
+    terminating: ["applied", "failed", "needs-reconciliation"],
+    "needs-reconciliation": ["provisioning", "draining", "terminating", "applied", "failed"],
+    applied: [],
+    failed: []
+  };
+  return allowed[from].includes(to);
 }
 
 function validateRecord(record: CapacityOperationRecord): void {
