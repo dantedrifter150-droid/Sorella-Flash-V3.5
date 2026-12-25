@@ -100,6 +100,34 @@ describe("SorellaWorkerAgent", () => {
     expect(failCalled).toBe(true);
   });
 
+  it("drains immediately on shutdown, finishes its active job, then marks offline", async () => {
+    const controller = new AbortController();
+    const calls: string[] = [];
+    let finishRunner!: (result: BuildRunnerResult) => void;
+    const fetch: WorkerFetch = async (url, init) => {
+      if (url.endsWith("/claim")) return response({ lease });
+      if (url.endsWith("/availability")) {
+        const body = JSON.parse(init.body) as { availability: string };
+        calls.push(body.availability);
+        return response({ worker: { availability: body.availability } });
+      }
+      if (url.endsWith("/complete")) calls.push("complete");
+      return response({ job: {} });
+    };
+    const runner: IsolatedBuildRunner = {
+      run: () => new Promise<BuildRunnerResult>((resolve) => { finishRunner = resolve; })
+    };
+    const agent = makeAgent(fetch, runner);
+    const execution = agent.run(controller.signal);
+    await vi.waitFor(() => expect(finishRunner).toBeTypeOf("function"));
+    controller.abort();
+    await vi.waitFor(() => expect(calls).toContain("draining"));
+    expect(calls).not.toContain("offline");
+    finishRunner({ exitCode: 0, stdout: "built", stderr: "", durationMs: 30 });
+    await execution;
+    expect(calls).toEqual(["draining", "complete", "offline"]);
+  });
+
   it("rejects non-HTTPS remote API endpoints", () => {
     const { runner } = makeRunner();
     expect(() => new SorellaWorkerAgent({
