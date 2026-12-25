@@ -78,13 +78,14 @@ export function evaluateScaleDownGuardrails(
   }
 
   nextState.lastEvaluatedSampleAt = latest.timestamp;
-  nextState.lowLoadSince ??= latest.timestamp;
+  const lowLoadSince = nextState.lowLoadSince ?? latest.timestamp;
+  nextState.lowLoadSince = lowLoadSince;
   nextState.consecutiveLowLoadSignals += 1;
 
   if (nextState.consecutiveLowLoadSignals < config.requiredConsecutiveSignals) {
     return hold(config, nextState, "Low demand has not persisted for enough distinct samples.");
   }
-  const lowLoadDurationMs = Math.max(0, config.now - nextState.lowLoadSince);
+  const lowLoadDurationMs = Math.max(0, config.now - lowLoadSince);
   if (lowLoadDurationMs < config.minLowLoadDurationMs) {
     return hold(config, nextState, "Low demand has not persisted for the required minimum duration.");
   }
