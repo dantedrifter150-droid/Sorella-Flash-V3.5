@@ -54,7 +54,7 @@ describe("PostgresAdaptiveCapacityStateStore", () => {
   it("rejects stale compare-and-swap revisions", async () => {
     const store = new PostgresAdaptiveCapacityStateStore(new FakePostgresPool());
     await store.save(record, -1);
-    await expect(store.save({ ...record, revision: 1 }, -1))
+    await expect(store.save({ ...record, revision: 0 }, -1))
       .rejects.toBeInstanceOf(AdaptiveCapacityRevisionConflictError);
     await store.save({ ...record, revision: 1 }, 0);
   });
