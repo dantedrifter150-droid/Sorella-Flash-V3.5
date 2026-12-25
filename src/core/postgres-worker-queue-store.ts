@@ -104,9 +104,6 @@ export class PostgresWorkerQueueStore {
         await connection.query("COMMIT");
         return null;
       }
-      if (circuit.state === "half-open") {
-        await connection.query("UPDATE sorella_workers SET circuit_probe_active = true WHERE worker_id = $1", [workerId]);
-      }
       const claimed = await connection.query<JobRow>(
         `SELECT * FROM sorella_build_jobs
          WHERE status = 'queued' AND attempts < max_attempts
@@ -115,6 +112,9 @@ export class PostgresWorkerQueueStore {
       );
       const job = claimed.rows[0];
       if (!job) { await connection.query("COMMIT"); return null; }
+      if (circuit.state === "half-open") {
+        await connection.query("UPDATE sorella_workers SET circuit_probe_active = true WHERE worker_id = $1", [workerId]);
+      }
       const token = randomUUID();
       const updated = await connection.query<JobRow>(
         `UPDATE sorella_build_jobs
