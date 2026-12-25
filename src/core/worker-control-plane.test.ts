@@ -69,6 +69,14 @@ describe("WorkerControlPlane", () => {
     expect((await plane.queueStats()).onlineWorkers).toBe(0);
   });
 
+  it("rejects control characters in project file paths", async () => {
+    const plane = new WorkerControlPlane();
+    const unsafePayload = structuredClone(payload);
+    unsafePayload.files[0]!.path = "src/invalid\u0000name.ts";
+    await expect(plane.enqueue(unsafePayload, "request-control-char"))
+      .rejects.toThrow("unsafe or duplicate project path");
+  });
+
   it("enforces worker concurrency and queue capacity", async () => {
     const plane = new WorkerControlPlane({ maxQueueDepth: 1 });
     await plane.registerWorker({ workerId: "worker-a", maxConcurrentJobs: 1 });
