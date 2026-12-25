@@ -245,19 +245,32 @@ export class WorkerControlPlane {
 
   async listWorkers(): Promise<WorkerRecord[]> { return this.exclusive(() => [...this.workers.values()].map(clone)); }
 
-  async queueStats(): Promise<{ queued: number; running: number; completed: number; failed: number; onlineWorkers: number }> {
+  async queueStats(): Promise<{
+    queued: number; running: number; completed: number; failed: number;
+    onlineWorkers: number; drainingWorkers: number; offlineWorkers: number; staleWorkers: number;
+    expiredLeases: number; oldestQueuedAt: number | null; oldestQueuedAgeMs: number;
+  }> {
     return this.exclusive(() => {
+      const now = this.now();
       const jobs = [...this.jobs.values()];
+      const queued = jobs.filter((job) => job.status === "queued");
+      const oldestQueuedAt = queued.length ? Math.min(...queued.map((job) => job.createdAt)) : null;
+      const workers = [...this.workers.values()];
       return {
-        queued: jobs.filter((job) => job.status === "queued").length,
+        queued: queued.length,
         running: jobs.filter((job) => job.status === "running").length,
         completed: jobs.filter((job) => job.status === "completed").length,
         failed: jobs.filter((job) => job.status === "failed").length,
-        onlineWorkers: [...this.workers.values()].filter((worker) => worker.availability === "online" && this.now() - worker.lastHeartbeatAt <= this.heartbeatTimeoutMs).length
+        onlineWorkers: workers.filter((worker) => worker.availability === "online" && now - worker.lastHeartbeatAt <= this.heartbeatTimeoutMs).length,
+        drainingWorkers: workers.filter((worker) => worker.availability === "draining").length,
+        offlineWorkers: workers.filter((worker) => worker.availability === "offline").length,
+        staleWorkers: workers.filter((worker) => worker.availability === "online" && now - worker.lastHeartbeatAt > this.heartbeatTimeoutMs).length,
+        expiredLeases: jobs.filter((job) => job.status === "running" && job.leaseExpiresAt !== undefined && job.leaseExpiresAt <= now).length,
+        oldestQueuedAt,
+        oldestQueuedAgeMs: oldestQueuedAt === null ? 0 : Math.max(0, now - oldestQueuedAt)
       };
     });
   }
-
   private async finish(workerIdInput: string, jobIdInput: string, leaseTokenInput: string, update: (job: BuildJobRecord) => void): Promise<BuildJobRecord> {
     return this.exclusive(() => {
       const worker = this.requireWorker(workerIdInput);
