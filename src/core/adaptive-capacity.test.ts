@@ -3,7 +3,7 @@ import { evaluateAdaptiveCapacity, type AdaptiveCapacityConfig, type AdaptiveCap
 
 const config: AdaptiveCapacityConfig = {
   scaleUp: {
-    currentWorkers: 8, minWorkers: 2, maxWorkers: 20, jobsPerWorkerPerMinute: 10,
+    currentWorkers: 8, minWorkers: 2, maxWorkers: 20, jobsPerWorkerPerMinute: 2,
     forecastHorizonMinutes: 5, targetDrainMinutes: 5, now: 2_000_000,
     cooldownMs: 0, minScaleUpIntervalMs: 0, maxScaleUpWorkersPerDecision: 2,
     requiredConsecutiveSignals: 1
