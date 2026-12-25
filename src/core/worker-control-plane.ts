@@ -17,9 +17,9 @@ export interface WorkerRecord extends WorkerRegistration {
   activeJobs: number;
   lastHeartbeatAt: number;
   registeredAt: number;
-  consecutiveFailures: number;
-  circuitOpenedUntil: number | null;
-  circuitProbeActive: boolean;
+  consecutiveFailures?: number;
+  circuitOpenedUntil?: number | null;
+  circuitProbeActive?: boolean;
 }
 
 export interface BuildJobPayload {
@@ -184,8 +184,8 @@ export class WorkerControlPlane {
       const timestamp = this.now();
       if (worker.availability !== "online" || timestamp - worker.lastHeartbeatAt > this.heartbeatTimeoutMs ||
         worker.activeJobs >= worker.maxConcurrentJobs) return null;
-      const circuit = evaluateWorkerCircuit({ consecutiveFailures: worker.consecutiveFailures,
-        openedUntil: worker.circuitOpenedUntil, probeActive: worker.circuitProbeActive }, timestamp);
+      const circuit = evaluateWorkerCircuit({ consecutiveFailures: worker.consecutiveFailures ?? 0,
+        openedUntil: worker.circuitOpenedUntil ?? null, probeActive: worker.circuitProbeActive ?? false }, timestamp);
       if (!circuit.allowWork || (circuit.state === "half-open" && worker.activeJobs > 0)) return null;
       const job = [...this.jobs.values()]
         .filter((candidate) => candidate.status === "queued" && candidate.attempts < candidate.maxAttempts)
