@@ -98,7 +98,7 @@ export class BuildVerificationService {
     options: BuildVerificationOptions = {}
   ) {
     this.now = options.now ?? (() => new Date());
-    this.limits = { ...DEFAULT_LIMITS, ...options.limits };
+    this.limits = { ...DEFAULT_LIMITS, ...options.limits, ...(options.maxOutputBytes === undefined ? {} : { maxOutputBytes: options.maxOutputBytes }) };
     this.maxFiles = options.maxFiles ?? 2_000;
     this.maxFileBytes = options.maxFileBytes ?? 2 * 1024 * 1024;
     this.maxTotalBytes = options.maxTotalBytes ?? 20 * 1024 * 1024;
