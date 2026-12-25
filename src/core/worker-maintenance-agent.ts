@@ -32,7 +32,7 @@ export class WorkerMaintenanceAgent {
     }
   }
 
-  private readonly onEvent?: (event: WorkerMaintenanceEvent) => void;
+  private readonly onEvent: ((event: WorkerMaintenanceEvent) => void) | undefined;
 
   async runOnce(): Promise<{ recovery: { requeued: number; failed: number; offlineWorkers: number }; queue: unknown }> {
     const recovery = await this.controlPlane.expireLeases();
