@@ -17,6 +17,9 @@ export interface WorkerRecord extends WorkerRegistration {
   activeJobs: number;
   lastHeartbeatAt: number;
   registeredAt: number;
+  consecutiveFailures: number;
+  circuitOpenedUntil: number | null;
+  circuitProbeActive: boolean;
 }
 
 export interface BuildJobPayload {
