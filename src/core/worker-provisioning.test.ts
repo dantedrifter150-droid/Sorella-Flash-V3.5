@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AdaptiveCapacityResult } from "./adaptive-capacity.js";
+import { InMemoryWorkerCapacityLock } from "./worker-capacity-lock.js";
 import {
   WorkerCapacityActuator,
   type ProvisionedWorkerRecord,
@@ -57,7 +58,7 @@ class FakeProvider implements WorkerProvisioningProvider {
   }
 }
 
-const options = (provider: FakeProvider) => ({ provider, profile: "firecracker-build-small", labels: ["build"] });
+const options = (provider: FakeProvider) => ({ provider, lock: new InMemoryWorkerCapacityLock(), scopeId: "test-fleet", profile: "firecracker-build-small", labels: ["build"] });
 
 describe("WorkerCapacityActuator", () => {
   it("provisions the exact scale-up delta with a stable idempotency key and verifies inventory", async () => {
