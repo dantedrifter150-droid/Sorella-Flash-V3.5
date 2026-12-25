@@ -11,7 +11,7 @@ import type { ProvisionedWorkerRecord, WorkerProvisioningProvider } from "./work
 const record = (overrides: Partial<CapacityOperationRecord> = {}): CapacityOperationRecord => ({
   scopeId: "fleet-a", operationId: "op-review", phase: "needs-reconciliation",
   desiredWorkers: 2, previousWorkers: 1, changedWorkerIds: ["worker-b"],
-  revision: 3, createdAt: 1, updatedAt: 2, lastError: "ambiguous provider response",
+  revision: 0, createdAt: 1, updatedAt: 1, lastError: "ambiguous provider response",
   ...overrides
 });
 const worker = (workerId: string, availability: ProvisionedWorkerRecord["availability"] = "online"): ProvisionedWorkerRecord => ({
@@ -37,11 +37,11 @@ describe("CapacityOperationOperatorReconciliationService", () => {
     await store.create(record());
     const fleet = provider([worker("worker-a"), worker("worker-b")]);
     const result = await service(store, fleet).resolve({
-      operationId: "op-review", expectedRevision: 3, outcome: "applied",
+      operationId: "op-review", expectedRevision: 0, outcome: "applied",
       evidence: "Provider inventory confirms worker-b is online."
     });
     expect(result).toMatchObject({ status: "resolved", outcome: "applied", observedWorkers: 2 });
-    expect(result.record).toMatchObject({ phase: "applied", revision: 4 });
+    expect(result.record).toMatchObject({ phase: "applied", revision: 1 });
     expect(fleet.listWorkers).toHaveBeenCalledTimes(1);
     expect(fleet.provision).not.toHaveBeenCalled();
     expect(fleet.drain).not.toHaveBeenCalled();
@@ -53,17 +53,17 @@ describe("CapacityOperationOperatorReconciliationService", () => {
     await store.create(record());
     const fleet = provider([worker("worker-a")]);
     const result = await service(store, fleet).resolve({
-      operationId: "op-review", expectedRevision: 3, outcome: "failed",
+      operationId: "op-review", expectedRevision: 0, outcome: "failed",
       evidence: "No created worker remains in the provider inventory."
     });
-    expect(result.record).toMatchObject({ phase: "failed", revision: 4 });
+    expect(result.record).toMatchObject({ phase: "failed", revision: 1 });
   });
 
   it("rejects applied when journaled worker IDs are missing", async () => {
     const store = new InMemoryCapacityOperationStore();
     await store.create(record());
     await expect(service(store, provider([worker("worker-a")])).resolve({
-      operationId: "op-review", expectedRevision: 3, outcome: "applied",
+      operationId: "op-review", expectedRevision: 0, outcome: "applied",
       evidence: "The provider says the operation succeeded."
     })).rejects.toThrow(/does not prove/);
     expect((await store.get("fleet-a", "op-review"))?.phase).toBe("needs-reconciliation");
@@ -73,7 +73,7 @@ describe("CapacityOperationOperatorReconciliationService", () => {
     const store = new InMemoryCapacityOperationStore();
     await store.create(record());
     await expect(service(store, provider([worker("worker-a"), worker("worker-b")])).resolve({
-      operationId: "op-review", expectedRevision: 3, outcome: "failed",
+      operationId: "op-review", expectedRevision: 0, outcome: "failed",
       evidence: "Attempted operation was not successful."
     })).rejects.toThrow(/fully restored/);
   });
@@ -94,10 +94,10 @@ describe("CapacityOperationOperatorReconciliationService", () => {
     await store.create(record({ phase: "provisioning" }));
     const reconciler = service(store, provider([worker("worker-a"), worker("worker-b")]));
     await expect(reconciler.resolve({
-      operationId: "op-review", expectedRevision: 3, outcome: "applied", evidence: "Looks good."
+      operationId: "op-review", expectedRevision: 0, outcome: "applied", evidence: "Looks good."
     })).rejects.toThrow(/10–1800/);
     await expect(reconciler.resolve({
-      operationId: "op-review", expectedRevision: 3, outcome: "applied",
+      operationId: "op-review", expectedRevision: 0, outcome: "applied",
       evidence: "Provider confirms success and all workers are present."
     })).rejects.toThrow(/needs-reconciliation/);
   });
