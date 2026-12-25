@@ -31,3 +31,4 @@ export * from "./core/queue-health-monitor.js";
 export * from "./core/failure-recovery-policy.js";
 
 export * from "./core/worker-circuit-breaker.js";
+export * from "./core/worker-load-protection.js";
