@@ -46,8 +46,8 @@ New credentials are signed with the active key. Credentials signed by the previo
 
 ## Security boundary
 
-This authority is a small HMAC credential primitive, not a full identity provider. It does not persist per-worker revocation state, support multiple concurrent signing keys, or provide a public token-issuance endpoint. Treat the bearer token as a secret until it expires, use TLS, and issue credentials only through a trusted provisioning process.
+This authority is a small HMAC credential primitive, not a full identity provider. It supports overlapping signing keys and an optional asynchronous revocation lookup. Supply `isCredentialRevoked` with a durable lookup keyed by the token's unique `jti` claim. The lookup must fail closed: if the revocation store is unavailable, authentication returns null. The repository intentionally does not pretend an in-memory revocation list is durable; production should use a shared database or cache with expiry aligned to token expiration. Use TLS and issue credentials only through a trusted provisioning process.
 
 ## Verification
 
-Tests cover successful identity recovery, bearer-header parsing, expiry, tampering, malformed tokens, weak secrets, and lifetime bounds. Run \`npm run typecheck\` and \`npm test\`.
+Tests cover successful identity recovery, bearer-header parsing, expiry, tampering, malformed tokens, weak secrets, lifetime bounds, overlapping key rotation, revocation, and fail-closed revocation-store errors. Run \`npm run typecheck\` and \`npm test\`.
