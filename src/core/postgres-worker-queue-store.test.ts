@@ -59,6 +59,19 @@ describe("PostgresWorkerQueueStore", () => {
     expect(pool.last.released).toBe(true);
   });
 
+  it("blocks claims while reported CPU or memory is at the protection threshold", async () => {
+    const pool = new FakePool((sql) => {
+      if (sql.includes("FROM sorella_workers WHERE worker_id")) {
+        return { rows: [{ ...workerRow, load_cpu_percent: 96, load_memory_percent: 35 }], rowCount: 1 };
+      }
+      return empty();
+    });
+    const store = new PostgresWorkerQueueStore(pool);
+    expect(await store.claimNext("worker-1", 90_000)).toBeNull();
+    expect(pool.last.statements.some((statement) => statement.sql.includes("status = 'queued'"))).toBe(false);
+    expect(pool.last.statements.at(-1)?.sql).toBe("COMMIT");
+  });
+
   it("uses bound parameters for idempotent enqueue instead of interpolating payload data", async () => {
     const pool = new FakePool((_sql) => ({ rows: [jobRow], rowCount: 1 }));
     const store = new PostgresWorkerQueueStore(pool);
