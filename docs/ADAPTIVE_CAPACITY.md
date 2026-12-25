@@ -101,3 +101,10 @@ a stuck infrastructure API cannot hold the fleet lock indefinitely. Advisory
 locks are released when the session ends, including connection loss. Provider
 idempotency remains required because a process can lose its connection after
 the infrastructure operation succeeds but before its result is observed.
+
+
+## Durable capacity-operation journal (migration 007)
+
+Apply `007_capacity_operations.sql` and use `PostgresCapacityOperationStore` to persist each approved capacity mutation independently of the advisory lock. The journal records the fleet scope, stable operation ID, desired and previous worker counts, phase, changed worker IDs, revision, timestamps, and a bounded error description. Phase transitions use revision compare-and-swap, so concurrent or stale writers cannot silently overwrite recovery state. Duplicate operation creation is rejected.
+
+The phases distinguish planned, provisioning, draining, terminating, applied, failed, and needs-reconciliation operations. A process restart can query non-terminal records and reconcile them against provider inventory before retrying. The journal is a recovery primitive; it does not by itself make an infrastructure provider idempotent or safely replay an ambiguous external request. Keep provider-side idempotency keys, and never infer success from a journal phase without fresh inventory verification. The in-memory adapter is for tests only.
