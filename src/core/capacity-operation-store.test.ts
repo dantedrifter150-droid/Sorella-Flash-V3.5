@@ -17,7 +17,7 @@ describe("InMemoryCapacityOperationStore", () => {
     await store.create(record());
     const saved = await store.get("fleet-a", "op-100");
     expect(saved).toEqual(record());
-    saved?.changedWorkerIds.push("mutated-copy");
+    (saved?.changedWorkerIds as string[]).push("mutated-copy");
     expect((await store.get("fleet-a", "op-100"))?.changedWorkerIds).toEqual([]);
   });
 
