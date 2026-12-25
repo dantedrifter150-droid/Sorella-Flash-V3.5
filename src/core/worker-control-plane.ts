@@ -210,8 +210,8 @@ export class WorkerControlPlane {
         throw new WorkerControlPlaneError("Worker result is malformed.", "INVALID_RESULT");
       }
       const worker = this.requireWorker(job.workerId!);
-      const circuit = recordWorkerCircuitOutcome({ consecutiveFailures: worker.consecutiveFailures,
-        openedUntil: worker.circuitOpenedUntil, probeActive: worker.circuitProbeActive }, "success", this.now());
+      const circuit = recordWorkerCircuitOutcome({ consecutiveFailures: worker.consecutiveFailures ?? 0,
+        openedUntil: worker.circuitOpenedUntil ?? null, probeActive: worker.circuitProbeActive ?? false }, "success", this.now());
       Object.assign(worker, { consecutiveFailures: circuit.consecutiveFailures,
         circuitOpenedUntil: circuit.openedUntil, circuitProbeActive: circuit.probeActive });
       job.status = "completed";
@@ -226,8 +226,8 @@ export class WorkerControlPlane {
       job.error = error;
       const worker = this.requireWorker(job.workerId!);
       const classification = classifyBuildFailure(error);
-      const circuit = recordWorkerCircuitOutcome({ consecutiveFailures: worker.consecutiveFailures,
-        openedUntil: worker.circuitOpenedUntil, probeActive: worker.circuitProbeActive },
+      const circuit = recordWorkerCircuitOutcome({ consecutiveFailures: worker.consecutiveFailures ?? 0,
+        openedUntil: worker.circuitOpenedUntil ?? null, probeActive: worker.circuitProbeActive ?? false },
         classification.category === "transient" ? "failure" : "ignored", this.now());
       Object.assign(worker, { consecutiveFailures: circuit.consecutiveFailures,
         circuitOpenedUntil: circuit.openedUntil, circuitProbeActive: circuit.probeActive });
@@ -253,8 +253,8 @@ export class WorkerControlPlane {
         const worker = job.workerId ? this.workers.get(job.workerId) : undefined;
         if (worker) {
           worker.activeJobs = Math.max(0, worker.activeJobs - 1);
-          const circuit = recordWorkerCircuitOutcome({ consecutiveFailures: worker.consecutiveFailures,
-            openedUntil: worker.circuitOpenedUntil, probeActive: worker.circuitProbeActive }, "failure", timestamp);
+          const circuit = recordWorkerCircuitOutcome({ consecutiveFailures: worker.consecutiveFailures ?? 0,
+            openedUntil: worker.circuitOpenedUntil ?? null, probeActive: worker.circuitProbeActive ?? false }, "failure", timestamp);
           Object.assign(worker, { consecutiveFailures: circuit.consecutiveFailures,
             circuitOpenedUntil: circuit.openedUntil, circuitProbeActive: circuit.probeActive });
         }
