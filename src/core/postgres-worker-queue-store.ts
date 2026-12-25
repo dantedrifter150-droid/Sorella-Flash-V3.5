@@ -29,6 +29,7 @@ export class PostgresWorkerQueueStore {
            availability = CASE WHEN sorella_workers.availability = 'draining' THEN 'draining' ELSE 'online' END,
            last_heartbeat_at = clock_timestamp()
          RETURNING worker_id, max_concurrent_jobs, labels, availability, active_jobs,
+                   consecutive_failures, circuit_open_until, circuit_probe_active,
                    extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
                    extract(epoch from registered_at) * 1000 AS registered_ms`,
         [input.workerId, input.maxConcurrentJobs, JSON.stringify(input.labels ?? [])]
@@ -81,6 +82,7 @@ export class PostgresWorkerQueueStore {
       await connection.query("BEGIN");
       const workerResult = await connection.query<WorkerRow>(
         `SELECT worker_id, max_concurrent_jobs, labels, availability, active_jobs,
+                consecutive_failures, circuit_open_until, circuit_probe_active,
                 extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
                 extract(epoch from registered_at) * 1000 AS registered_ms,
                  (last_heartbeat_at > clock_timestamp() - ($2::bigint * interval '1 millisecond')) AS heartbeat_fresh
@@ -295,6 +297,9 @@ function mapWorker(row: WorkerRow | undefined): WorkerRecord {
   return {
     workerId: row.worker_id, maxConcurrentJobs: Number(row.max_concurrent_jobs),
     labels: parseJson(row.labels), availability: row.availability, activeJobs: Number(row.active_jobs),
+    consecutiveFailures: Number(row.consecutive_failures ?? 0),
+    circuitOpenedUntil: row.circuit_open_until ? epoch(row.circuit_open_until) ?? null : null,
+    circuitProbeActive: row.circuit_probe_active ?? false,
     lastHeartbeatAt: Number(row.last_heartbeat_ms), registeredAt: Number(row.registered_ms)
   };
 }
