@@ -121,4 +121,25 @@ describe("WorkerControlPlane", () => {
     expect(offline.availability).toBe("offline");
     expect(offline.activeJobs).toBe(0);
   });
+
+  it("does not retry permanent failures even when attempts remain", async () => {
+    const plane = new WorkerControlPlane({ maxAttempts: 4 });
+    await plane.registerWorker({ workerId: "worker-a", maxConcurrentJobs: 1 });
+    const job = await plane.enqueue(payload, "request-permanent");
+    const lease = await plane.claimNext("worker-a");
+    const failed = await plane.fail("worker-a", job.id, lease!.leaseToken, "Invalid input: malformed project manifest");
+    expect(failed.status).toBe("failed");
+    expect(failed.attempts).toBe(1);
+    expect(await plane.claimNext("worker-a")).toBeNull();
+  });
+
+  it("retries transient failures while attempts remain", async () => {
+    const plane = new WorkerControlPlane({ maxAttempts: 2 });
+    await plane.registerWorker({ workerId: "worker-a", maxConcurrentJobs: 1 });
+    const job = await plane.enqueue(payload, "request-transient");
+    const lease = await plane.claimNext("worker-a");
+    const retried = await plane.fail("worker-a", job.id, lease!.leaseToken, "ETIMEDOUT contacting package registry");
+    expect(retried.status).toBe("queued");
+    expect(retried.attempts).toBe(1);
+  });
 });
