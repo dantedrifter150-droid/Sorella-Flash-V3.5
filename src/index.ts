@@ -12,3 +12,4 @@ export * from "./core/build-api.js";
 export * from "./core/build-state-store.js";
 export * from "./core/http-handler.js";
 export * from "./core/build-verification.js";
+export * from "./core/sandbox-build-runner.js";
