@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ProjectFile } from "./contracts.js";
-import { normalizeProjectPath } from "./change-set.js";
+import { ChangeSetValidationError, normalizeProjectPath } from "./change-set.js";
 
 export interface ProjectWorkspace {
   id: string;
@@ -68,7 +68,15 @@ function validateWorkspace(workspace: ProjectWorkspace): void {
   const seen = new Set<string>();
   let totalBytes = 0;
   for (const file of workspace.files) {
-    const path = normalizeProjectPath(file.path);
+    let path: string;
+    try {
+      path = normalizeProjectPath(file.path);
+    } catch (error) {
+      if (error instanceof ChangeSetValidationError) {
+        throw new WorkspaceStoreError(error.message, "INVALID_WORKSPACE");
+      }
+      throw error;
+    }
     if (seen.has(path)) {
       throw new WorkspaceStoreError(`Duplicate project file path: ${path}`, "INVALID_WORKSPACE");
     }
