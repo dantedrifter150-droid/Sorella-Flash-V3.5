@@ -73,12 +73,13 @@ export class PostgresWorkerQueueStore {
       const workerResult = await connection.query<WorkerRow>(
         `SELECT worker_id, max_concurrent_jobs, labels, availability, active_jobs,
                 extract(epoch from last_heartbeat_at) * 1000 AS last_heartbeat_ms,
-                extract(epoch from registered_at) * 1000 AS registered_ms
-         FROM sorella_workers WHERE worker_id = $1 FOR UPDATE`, [workerId]
+                extract(epoch from registered_at) * 1000 AS registered_ms,
+                 (last_heartbeat_at > clock_timestamp() - ($2::bigint * interval '1 millisecond')) AS heartbeat_fresh
+         FROM sorella_workers WHERE worker_id = $1 FOR UPDATE`, [workerId, heartbeatTimeoutMs]
       );
       const worker = workerResult.rows[0];
       if (!worker || worker.availability !== "online" ||
-          Date.now() - Number(worker.last_heartbeat_ms) > heartbeatTimeoutMs ||
+          worker.heartbeat_fresh !== true ||
           Number(worker.active_jobs) >= Number(worker.max_concurrent_jobs)) {
         await connection.query("COMMIT");
         return null;
@@ -87,7 +88,7 @@ export class PostgresWorkerQueueStore {
         `SELECT * FROM sorella_build_jobs
          WHERE status = 'queued' AND attempts < max_attempts
          ORDER BY created_at, job_id
-         FOR UPDATE SKIP LOCKED LIMIT 1`
+         LIMIT 1 FOR UPDATE SKIP LOCKED`
       );
       const job = claimed.rows[0];
       if (!job) { await connection.query("COMMIT"); return null; }
@@ -211,6 +212,7 @@ export class PostgresWorkerQueueStore {
 }
 
 interface WorkerRow {
+  heartbeat_fresh?: boolean;
   worker_id: string; max_concurrent_jobs: number; labels: string[] | string;
   availability: WorkerAvailability; active_jobs: number; last_heartbeat_ms: number; registered_ms: number;
 }
