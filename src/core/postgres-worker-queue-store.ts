@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { classifyBuildFailure } from "./failure-recovery-policy.js";
 import type { BuildRunnerResult } from "./build-verification.js";
 import type { BuildJobPayload, BuildJobRecord, WorkerAvailability, WorkerLease, WorkerRecord } from "./worker-control-plane.js";
 
@@ -170,7 +171,8 @@ export class PostgresWorkerQueueStore {
       );
       const job = selected.rows[0];
       if (!job) throw new Error("Lease is invalid, expired, or not owned by this worker.");
-      const retry = input.outcome.status === "failed" && Number(job.attempts) < Number(job.max_attempts);
+      const retry = input.outcome.status === "failed" && classifyBuildFailure(input.outcome.error).retryable &&
+        Number(job.attempts) < Number(job.max_attempts);
       const status = input.outcome.status === "completed" ? "completed" : retry ? "queued" : "failed";
       const saved = await connection.query<JobRow>(
         `UPDATE sorella_build_jobs SET status = $2, result = $3::jsonb, error_message = $4,
