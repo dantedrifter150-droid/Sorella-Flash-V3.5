@@ -94,7 +94,7 @@ describe("CapacityOperationOperatorReconciliationService", () => {
     await store.create(record());
     const reconciler = service(store, provider([worker("worker-a"), worker("worker-b")]));
     await expect(reconciler.resolve({
-      operationId: "op-review", expectedRevision: 0, outcome: "applied", evidence: "Looks good."
+      operationId: "op-review", expectedRevision: 0, outcome: "applied", evidence: "Nope"
     })).rejects.toThrow(/10–1800/);
 
     const activeStore = new InMemoryCapacityOperationStore();
