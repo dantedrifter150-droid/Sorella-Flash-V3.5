@@ -1,10 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { BuildRunnerResult } from "./build-verification.js";
-import type { WorkerLease, WorkerRecord } from "./worker-control-plane.js";
+import type { WorkerAvailability, WorkerLease, WorkerRecord } from "./worker-control-plane.js";
 
 export interface WorkerIdentity { workerId: string; }
 export interface WorkerControlPlanePort {
   heartbeat(workerId: string, activeJobIds: string[]): Promise<WorkerRecord>;
+  setWorkerAvailability(workerId: string, availability: WorkerAvailability): Promise<WorkerRecord>;
   claimNext(workerId: string): Promise<WorkerLease | null>;
   complete(workerId: string, jobId: string, leaseToken: string, result: BuildRunnerResult): Promise<unknown>;
   fail(workerId: string, jobId: string, leaseToken: string, error: string): Promise<unknown>;
@@ -78,10 +79,11 @@ export function createSorellaWorkerHttpHandler(
       const method = request.method ?? "GET";
       const path = new URL(request.url ?? "/", "http://sorella-worker.internal").pathname;
       const heartbeat = method === "POST" && path === "/v1/worker/heartbeat";
+      const availability = method === "POST" && path === "/v1/worker/availability";
       const claim = method === "POST" && path === "/v1/worker/claim";
       const complete = method === "POST" ? path.match(/^\/v1\/worker\/jobs\/([^/]+)\/complete$/) : null;
       const fail = method === "POST" ? path.match(/^\/v1\/worker\/jobs\/([^/]+)\/fail$/) : null;
-      if (!heartbeat && !claim && !complete && !fail) {
+      if (!heartbeat && !availability && !claim && !complete && !fail) {
         send(response, 404, { error: { code: "ROUTE_NOT_FOUND", message: "Route not found." } });
         return;
       }
@@ -99,6 +101,14 @@ export function createSorellaWorkerHttpHandler(
         }
         const worker = await controlPlane.heartbeat(identity.workerId, body.activeJobIds as string[]);
         send(response, 200, { worker: { workerId: worker.workerId, availability: worker.availability, activeJobs: worker.activeJobs, lastHeartbeatAt: worker.lastHeartbeatAt } });
+        return;
+      }
+      if (availability) {
+        if (Object.keys(body).length !== 1 || (body.availability !== "draining" && body.availability !== "offline")) {
+          throw new HttpError(400, "INVALID_REQUEST", "Workers may set their availability to draining or offline only.");
+        }
+        const worker = await controlPlane.setWorkerAvailability(identity.workerId, body.availability);
+        send(response, 200, { worker: { workerId: worker.workerId, availability: worker.availability, activeJobs: worker.activeJobs } });
         return;
       }
       if (claim) {
