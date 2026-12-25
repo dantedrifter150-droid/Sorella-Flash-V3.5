@@ -41,7 +41,7 @@ describe("PostgresWorkerQueueStore", () => {
     const lease = await store.claimNext("worker-1", 90_000);
     expect(lease?.jobId).toBe("job-1");
     expect(lease?.leaseToken).toBe("lease-1");
-    expect(pool.last.statements[0].sql).toBe("BEGIN");
+    expect(pool.last.statements[0]?.sql).toBe("BEGIN");
     expect(pool.last.statements.some((q) => q.sql.includes("LIMIT 1 FOR UPDATE SKIP LOCKED"))).toBe(true);
     expect(pool.last.statements.at(-1)?.sql).toBe("COMMIT");
     expect(pool.last.released).toBe(true);
