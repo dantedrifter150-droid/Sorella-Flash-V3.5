@@ -69,6 +69,24 @@ describe("WorkerControlPlane", () => {
     expect((await plane.queueStats()).onlineWorkers).toBe(0);
   });
 
+  it("reports queue age, expired leases, and worker lifecycle counts", async () => {
+    let now = 1_000;
+    const plane = new WorkerControlPlane({ now: () => now, heartbeatTimeoutMs: 100, leaseDurationMs: 50 });
+    await plane.registerWorker({ workerId: "worker-online", maxConcurrentJobs: 1 });
+    await plane.registerWorker({ workerId: "worker-draining", maxConcurrentJobs: 1 });
+    await plane.setWorkerAvailability("worker-draining", "draining");
+    await plane.enqueue(payload, "metrics-running");
+    await plane.claimNext("worker-online");
+    await plane.enqueue(payload, "metrics-queued");
+    now += 110;
+    const stats = await plane.queueStats();
+    expect(stats).toMatchObject({
+      queued: 1, running: 1, onlineWorkers: 0, drainingWorkers: 1,
+      offlineWorkers: 0, staleWorkers: 1, expiredLeases: 1,
+      oldestQueuedAt: 1_000, oldestQueuedAgeMs: 110
+    });
+  });
+
   it("rejects control characters in project file paths", async () => {
     const plane = new WorkerControlPlane();
     const unsafePayload = structuredClone(payload);
