@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { BuildRunnerRequest, BuildRunnerResult } from "./build-verification.js";
+import { classifyBuildFailure } from "./failure-recovery-policy.js";
 
 export type WorkerAvailability = "online" | "draining" | "offline";
 export type BuildJobStatus = "queued" | "running" | "completed" | "failed";
@@ -208,7 +209,7 @@ export class WorkerControlPlane {
     const error = requiredText(errorInput, "Failure reason").slice(0, 2_000);
     return this.finish(workerIdInput, jobIdInput, leaseTokenInput, (job) => {
       job.error = error;
-      job.status = job.attempts < job.maxAttempts ? "queued" : "failed";
+      job.status = classifyBuildFailure(error).retryable && job.attempts < job.maxAttempts ? "queued" : "failed";
       delete job.result;
     });
   }
