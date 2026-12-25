@@ -30,3 +30,17 @@ multi-instance coordination mechanism: production deployments with multiple
 orchestrator instances should implement the interface using a transactional
 database and revision compare-and-swap to prevent lost updates. Do not treat
 a recommendation as a completed worker lifecycle operation.
+
+## PostgreSQL multi-instance persistence
+
+Apply migration `006_adaptive_capacity_state.sql` and use
+`PostgresAdaptiveCapacityStateStore` with the shared SQL pool. The store uses
+an atomic upsert guarded by the caller's expected revision. New scopes start
+with expected revision `-1` and record revision `0`; every subsequent save
+must advance exactly one revision. A stale writer receives a revision-conflict
+error and must reload state and reevaluate rather than overwrite newer policy
+progress.
+
+This persists planner state safely across replicas. It does not automatically
+schedule evaluations or provision/drain workers; those remain explicit
+orchestrator responsibilities.
