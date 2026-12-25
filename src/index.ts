@@ -25,3 +25,4 @@ export * from "./core/worker-maintenance-agent.js";
 export * from "./core/worker-agent-pool.js";
 
 export * from "./core/worker-scheduler.js";
+export * from "./core/fair-queue-scheduler.js";
