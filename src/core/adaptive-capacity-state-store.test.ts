@@ -30,7 +30,8 @@ describe("adaptive capacity state stores", () => {
     await store.save(record, -1);
     const loaded = await store.get(record.scopeId);
     expect(loaded).toEqual(record);
-    await expect(store.save({ ...record, revision: 4 }, 0)).rejects.toThrow(/revision conflict/);\n    await store.save({ ...record, revision: 4 }, 3);
+    await expect(store.save({ ...record, revision: 4 }, 0)).rejects.toThrow(/revision conflict/);
+    await store.save({ ...record, revision: 4 }, 3);
     loaded!.state.scaleUp.consecutiveScaleUpSignals = 99;
     expect((await store.get(record.scopeId))!.state.scaleUp.consecutiveScaleUpSignals).toBe(2);
   });
