@@ -135,6 +135,11 @@ export class SorellaWorkerAgent {
   }
 
   async runOnce(): Promise<boolean> {
+    // Refresh liveness and host pressure before asking for more work. This keeps
+    // idle agents visible and prevents an overloaded host from claiming a job.
+    await this.request("/v1/worker/heartbeat", {
+      activeJobIds: [], ...(this.options.getLoad ? { load: this.options.getLoad() } : {})
+    });
     const response = await this.request("/v1/worker/claim", {});
     const lease = validateLease(response);
     if (!lease) {
