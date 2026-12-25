@@ -228,7 +228,7 @@ export class WorkerControlPlane {
       const classification = classifyBuildFailure(error);
       const circuit = recordWorkerCircuitOutcome({ consecutiveFailures: worker.consecutiveFailures,
         openedUntil: worker.circuitOpenedUntil, probeActive: worker.circuitProbeActive },
-        classification.category === "permanent" ? "ignored" : "failure", this.now());
+        classification.category === "transient" ? "failure" : "ignored", this.now());
       Object.assign(worker, { consecutiveFailures: circuit.consecutiveFailures,
         circuitOpenedUntil: circuit.openedUntil, circuitProbeActive: circuit.probeActive });
       job.status = classification.retryable && job.attempts < job.maxAttempts ? "queued" : "failed";
@@ -251,7 +251,13 @@ export class WorkerControlPlane {
       for (const job of this.jobs.values()) {
         if (job.status !== "running" || job.leaseExpiresAt === undefined || job.leaseExpiresAt > timestamp) continue;
         const worker = job.workerId ? this.workers.get(job.workerId) : undefined;
-        if (worker) worker.activeJobs = Math.max(0, worker.activeJobs - 1);
+        if (worker) {
+          worker.activeJobs = Math.max(0, worker.activeJobs - 1);
+          const circuit = recordWorkerCircuitOutcome({ consecutiveFailures: worker.consecutiveFailures,
+            openedUntil: worker.circuitOpenedUntil, probeActive: worker.circuitProbeActive }, "failure", timestamp);
+          Object.assign(worker, { consecutiveFailures: circuit.consecutiveFailures,
+            circuitOpenedUntil: circuit.openedUntil, circuitProbeActive: circuit.probeActive });
+        }
         job.status = job.attempts < job.maxAttempts ? "queued" : "failed";
         job.error = "Worker lease expired before the job completed.";
         job.updatedAt = timestamp;
