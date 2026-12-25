@@ -54,7 +54,7 @@ export class ChangeSetValidationError extends Error {
 
 /** Normalize repository-relative paths and reject traversal or ambiguous paths. */
 export function normalizeProjectPath(input: string): string {
-  if (!input || input.includes("\0") || /[\\u0000-\\u001f\\u007f]/.test(input)) {
+  if (!input || input.includes("\0") || /[\u0000-\u001f\u007f]/.test(input)) {
     throw new ChangeSetValidationError("File paths must be non-empty and contain no control characters.");
   }
 
