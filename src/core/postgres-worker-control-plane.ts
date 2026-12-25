@@ -54,8 +54,8 @@ export class PostgresWorkerControlPlane {
     return this.store.claimNext(workerId, this.leaseDurationMs, this.heartbeatTimeoutMs);
   }
 
-  async heartbeat(workerId: string, activeJobIds: string[] = []): Promise<WorkerRecord> {
-    await this.store.heartbeat(workerId, activeJobIds, this.leaseDurationMs);
+  async heartbeat(workerId: string, activeJobIds: string[] = [], load?: import("./worker-load-protection.js").WorkerLoadSnapshot): Promise<WorkerRecord> {
+    await this.store.heartbeat(workerId, activeJobIds, this.leaseDurationMs, load);
     const worker = (await this.listWorkers()).find((record) => record.workerId === workerId);
     if (!worker) throw new Error("Worker is not registered.");
     return worker;
