@@ -48,14 +48,14 @@ describe("project change sets", () => {
       projectId: "p", taskId: "t", plan,
       result: { ...result, changes: [
         result.changes[0]!,
-        { ...result.changes[0]!, path: "src\\\\App.tsx" }
+        { ...result.changes[0]!, path: "src\\App.tsx" }
       ] },
       currentFiles: files
     })).toThrow("Duplicate generated change");
   });
 
   it("rejects traversal, absolute and ambiguous paths", () => {
-    for (const path of ["../outside.txt", "/etc/passwd", "C:\\temp\\file", "src//file.ts"]) {
+    for (const path of ["../outside.txt", "/etc/passwd", "C:\\temp\\file", "src//file.ts", "bad\\0path"]) {
       expect(() => normalizeProjectPath(path)).toThrow(ChangeSetValidationError);
     }
   });
