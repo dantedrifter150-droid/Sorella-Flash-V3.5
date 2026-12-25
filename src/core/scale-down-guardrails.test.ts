@@ -18,23 +18,27 @@ const samples = (start: number) => [0, 1, 1].map((queuedJobs, i) => ({
 
 describe("evaluateScaleDownGuardrails", () => {
   it("requires distinct low-load samples and a sustained low-load window", () => {
-    const first = evaluateScaleDownGuardrails(samples(1_000_000), config, state);
+    const first = evaluateScaleDownGuardrails([{ timestamp: 1_000_000, queuedJobs: 0 }], config, state);
     expect(first.decision).toBe("hold");
     expect(first.consecutiveLowLoadSignals).toBe(1);
-    const repeated = evaluateScaleDownGuardrails(samples(1_000_000), config, first.nextState);
+    const repeated = evaluateScaleDownGuardrails([{ timestamp: 1_000_000, queuedJobs: 0 }], config, first.nextState);
     expect(repeated.consecutiveLowLoadSignals).toBe(1);
-    const second = evaluateScaleDownGuardrails(samples(1_180_000), config, first.nextState);
-    expect(second.decision).toBe("scale-down");
+    const second = evaluateScaleDownGuardrails([{ timestamp: 1_180_000, queuedJobs: 1 }], config, first.nextState);
+    expect(second.decision).toBe("hold");
+    const third = evaluateScaleDownGuardrails([{ timestamp: 1_360_000, queuedJobs: 1 }], config, second.nextState);
+    expect(third.decision).toBe("scale-down");
   });
 
   it("never removes workers with active jobs", () => {
-    const result = evaluateScaleDownGuardrails(samples(1_000_000), { ...config, activeJobs: 1 }, state);
+    const prior = { ...state, lastEvaluatedSampleAt: 1_180_000, lowLoadSince: 1_000_000, consecutiveLowLoadSignals: 2 };
+    const result = evaluateScaleDownGuardrails([{ timestamp: 1_360_000, queuedJobs: 1 }], { ...config, activeJobs: 1 }, prior);
     expect(result.decision).toBe("hold");
     expect(result.removeWorkers).toBe(0);
   });
 
   it("limits removal to idle workers, per-decision cap, and minimum capacity", () => {
-    const result = evaluateScaleDownGuardrails(samples(1_000_000), { ...config, idleWorkers: 1, minWorkers: 7 }, state);
+    const prior = { ...state, lastEvaluatedSampleAt: 1_180_000, lowLoadSince: 1_000_000, consecutiveLowLoadSignals: 2 };
+    const result = evaluateScaleDownGuardrails([{ timestamp: 1_360_000, queuedJobs: 1 }], { ...config, idleWorkers: 1, minWorkers: 7 }, prior);
     expect(result.removeWorkers).toBe(1);
     expect(result.recommendedWorkers).toBe(7);
   });
