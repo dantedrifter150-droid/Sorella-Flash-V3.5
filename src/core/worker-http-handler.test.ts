@@ -78,7 +78,7 @@ describe("authenticated worker HTTP handler", () => {
       method: "POST", headers: auth, body: JSON.stringify({ activeJobIds: ["job-1"] })
     });
     expect(response.status).toBe(200);
-    expect(cp.heartbeat).toHaveBeenCalledWith("worker-a", ["job-1"]);
+    expect(cp.heartbeat).toHaveBeenCalledWith("worker-a", ["job-1"], undefined);
   });
 
   it("validates and forwards worker load telemetry on heartbeat", async () => {
