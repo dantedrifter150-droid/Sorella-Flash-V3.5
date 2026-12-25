@@ -198,6 +198,16 @@ describe("WorkerControlPlane", () => {
     await expect(plane.heartbeat("worker-manual", [])).rejects.toMatchObject({ code: "WORKER_MANUALLY_OFFLINE" });
   });
 
+  it("keeps an operator-disabled worker offline even after the heartbeat timeout", async () => {
+    let now = 1_000;
+    const plane = new WorkerControlPlane({ now: () => now, heartbeatTimeoutMs: 100 });
+    await plane.registerWorker({ workerId: "worker-operator", maxConcurrentJobs: 1 });
+    await plane.setWorkerAvailability("worker-operator", "offline");
+    now += 10_000;
+    await expect(plane.heartbeat("worker-operator", [])).rejects.toMatchObject({ code: "WORKER_MANUALLY_OFFLINE" });
+    expect((await plane.listWorkers())[0]?.availability).toBe("offline");
+  });
+
   it("requires lease recovery before restoring a worker with expired active work", async () => {
     let now = 2_000;
     const plane = new WorkerControlPlane({ now: () => now, heartbeatTimeoutMs: 50, leaseDurationMs: 40 });
