@@ -145,25 +145,49 @@ export class PostgresWorkerControlPlane {
     } finally { connection.release(); }
   }
 
-  async queueStats(): Promise<{ queued: number; running: number; completed: number; failed: number; onlineWorkers: number }> {
+  async queueStats(): Promise<{
+    queued: number; running: number; completed: number; failed: number;
+    onlineWorkers: number; drainingWorkers: number; offlineWorkers: number; staleWorkers: number;
+    expiredLeases: number; oldestQueuedAt: number | null; oldestQueuedAgeMs: number;
+  }> {
     const connection = await this.pool.connect();
     try {
-      const jobs = await connection.query<{ status: string; count: number }>(
-        "SELECT status, count(*)::int AS count FROM sorella_build_jobs GROUP BY status"
+      const jobs = await connection.query<{
+        queued: number | string; running: number | string; completed: number | string; failed: number | string;
+        expired_leases: number | string; oldest_queued_at: Date | string | null; oldest_queued_age_ms: number | string;
+      }>(
+        `SELECT
+           count(*) FILTER (WHERE status = 'queued')::int AS queued,
+           count(*) FILTER (WHERE status = 'running')::int AS running,
+           count(*) FILTER (WHERE status = 'completed')::int AS completed,
+           count(*) FILTER (WHERE status = 'failed')::int AS failed,
+           count(*) FILTER (WHERE status = 'running' AND lease_expires_at <= clock_timestamp())::int AS expired_leases,
+           min(created_at) FILTER (WHERE status = 'queued') AS oldest_queued_at,
+           COALESCE(floor(extract(epoch FROM (clock_timestamp() - (min(created_at) FILTER (WHERE status = 'queued')))) * 1000), 0)::bigint AS oldest_queued_age_ms
+         FROM sorella_build_jobs`
       );
-      const workers = await connection.query<{ count: number }>(
-        `SELECT count(*)::int AS count FROM sorella_workers
-         WHERE availability = 'online'
-           AND last_heartbeat_at > clock_timestamp() - ($1::bigint * interval '1 millisecond')`,
+      const workers = await connection.query<{
+        online: number | string; draining: number | string; offline: number | string; stale: number | string;
+      }>(
+        `SELECT
+           count(*) FILTER (WHERE availability = 'online' AND last_heartbeat_at > clock_timestamp() - ($1::bigint * interval '1 millisecond'))::int AS online,
+           count(*) FILTER (WHERE availability = 'draining')::int AS draining,
+           count(*) FILTER (WHERE availability = 'offline')::int AS offline,
+           count(*) FILTER (WHERE availability = 'online' AND last_heartbeat_at <= clock_timestamp() - ($1::bigint * interval '1 millisecond'))::int AS stale
+         FROM sorella_workers`,
         [this.heartbeatTimeoutMs]
       );
-      const counts = new Map(jobs.rows.map((row) => [row.status, Number(row.count)]));
+      const job = jobs.rows[0];
+      const worker = workers.rows[0];
+      if (!job || !worker) throw new Error("Database did not return queue health metrics.");
       return {
-        queued: counts.get("queued") ?? 0,
-        running: counts.get("running") ?? 0,
-        completed: counts.get("completed") ?? 0,
-        failed: counts.get("failed") ?? 0,
-        onlineWorkers: Number(workers.rows[0]?.count ?? 0)
+        queued: Number(job.queued), running: Number(job.running),
+        completed: Number(job.completed), failed: Number(job.failed),
+        onlineWorkers: Number(worker.online), drainingWorkers: Number(worker.draining),
+        offlineWorkers: Number(worker.offline), staleWorkers: Number(worker.stale),
+        expiredLeases: Number(job.expired_leases),
+        oldestQueuedAt: job.oldest_queued_at === null ? null : timestamp(job.oldest_queued_at),
+        oldestQueuedAgeMs: Number(job.oldest_queued_age_ms)
       };
     } finally { connection.release(); }
   }
