@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { classifyBuildFailure } from "./failure-recovery-policy.js";
+import { evaluateWorkerCircuit, recordWorkerCircuitOutcome } from "./worker-circuit-breaker.js";
 import type { BuildRunnerResult } from "./build-verification.js";
 import type { BuildJobPayload, BuildJobRecord, WorkerAvailability, WorkerLease, WorkerRecord } from "./worker-control-plane.js";
 
@@ -92,6 +93,18 @@ export class PostgresWorkerQueueStore {
         await connection.query("COMMIT");
         return null;
       }
+      const circuit = evaluateWorkerCircuit({
+        consecutiveFailures: Number(worker.consecutive_failures ?? 0),
+        openedUntil: worker.circuit_open_until ? epoch(worker.circuit_open_until) ?? null : null,
+        probeActive: worker.circuit_probe_active ?? false
+      }, Date.now());
+      if (!circuit.allowWork || (circuit.state === "half-open" && Number(worker.active_jobs) > 0)) {
+        await connection.query("COMMIT");
+        return null;
+      }
+      if (circuit.state === "half-open") {
+        await connection.query("UPDATE sorella_workers SET circuit_probe_active = true WHERE worker_id = $1", [workerId]);
+      }
       const claimed = await connection.query<JobRow>(
         `SELECT * FROM sorella_build_jobs
          WHERE status = 'queued' AND attempts < max_attempts
@@ -181,9 +194,25 @@ export class PostgresWorkerQueueStore {
         [input.jobId, status, input.outcome.status === "completed" ? JSON.stringify(input.outcome.result) : null,
          input.outcome.status === "failed" ? input.outcome.error.slice(0, 2000) : null]
       );
-      await connection.query(
-        "UPDATE sorella_workers SET active_jobs = GREATEST(0, active_jobs - 1) WHERE worker_id = $1", [input.workerId]
-      );
+      const classification = input.outcome.status === "failed" ? classifyBuildFailure(input.outcome.error) : null;
+      if (input.outcome.status === "completed" || classification?.category === "permanent") {
+        await connection.query(
+          `UPDATE sorella_workers SET active_jobs = GREATEST(0, active_jobs - 1),
+             consecutive_failures = CASE WHEN $2 THEN 0 ELSE consecutive_failures END,
+             circuit_open_until = CASE WHEN $2 THEN NULL ELSE circuit_open_until END,
+             circuit_probe_active = false WHERE worker_id = $1`,
+          [input.workerId, input.outcome.status === "completed"]
+        );
+      } else {
+        await connection.query(
+          `UPDATE sorella_workers SET active_jobs = GREATEST(0, active_jobs - 1),
+             consecutive_failures = consecutive_failures + 1,
+             circuit_open_until = CASE WHEN consecutive_failures + 1 >= 3
+               THEN clock_timestamp() + interval '30 seconds' ELSE NULL END,
+             circuit_probe_active = false WHERE worker_id = $1`,
+          [input.workerId]
+        );
+      }
       await connection.query("COMMIT");
       return mapJob(saved.rows[0]);
     } catch (error) {
@@ -244,7 +273,7 @@ export class PostgresWorkerQueueStore {
 interface WorkerRow {
   heartbeat_fresh?: boolean;
   worker_id: string; max_concurrent_jobs: number; labels: string[] | string;
-  availability: WorkerAvailability; active_jobs: number; last_heartbeat_ms: number; registered_ms: number;
+  availability: WorkerAvailability; active_jobs: number; consecutive_failures?: number;\n  circuit_open_until?: Date | string | null; circuit_probe_active?: boolean;\n  last_heartbeat_ms: number; registered_ms: number;
 }
 interface JobRow {
   job_id: string; idempotency_key: string; payload: BuildJobPayload | string; status: BuildJobRecord["status"];
