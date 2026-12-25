@@ -69,6 +69,35 @@ describe("PostgresWorkerQueueStore", () => {
     expect(insert?.sql).not.toContain("request-1");
   });
 
+  it("accepts an exact idempotent retry and returns the existing job", async () => {
+    const pool = new FakePool((sql) => {
+      if (sql.includes("INSERT INTO sorella_build_jobs")) return { rows: [jobRow], rowCount: 1 };
+      return empty();
+    });
+    const store = new PostgresWorkerQueueStore(pool);
+    const first = await store.enqueue(jobRow.payload, "request-1", 2);
+    expect(first.id).toBe("job-1");
+    const insert = pool.last.statements.find((statement) => statement.sql.includes("INSERT INTO sorella_build_jobs"));
+    expect(insert?.sql).toContain("WHERE sorella_build_jobs.payload = EXCLUDED.payload");
+    expect(insert?.sql).toContain("sorella_build_jobs.max_attempts = EXCLUDED.max_attempts");
+  });
+
+  it("rejects reuse of an idempotency key for a different payload", async () => {
+    const pool = new FakePool(() => empty());
+    const store = new PostgresWorkerQueueStore(pool);
+    await expect(store.enqueue({ ...jobRow.payload, revision: 99 }, "request-1", 2))
+      .rejects.toThrow("Idempotency key was already used for a different payload or retry policy");
+    expect(pool.last.released).toBe(true);
+  });
+
+  it("rejects reuse of an idempotency key with a different retry policy", async () => {
+    const pool = new FakePool(() => empty());
+    const store = new PostgresWorkerQueueStore(pool);
+    await expect(store.enqueue(jobRow.payload, "request-1", 5))
+      .rejects.toThrow("Idempotency key was already used for a different payload or retry policy");
+    expect(pool.last.released).toBe(true);
+  });
+
   it("requires zero active jobs before marking a PostgreSQL worker offline", async () => {
     const pool = new FakePool((sql) => {
       if (sql.includes("UPDATE sorella_workers SET availability")) return empty();
