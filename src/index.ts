@@ -7,3 +7,4 @@ export * from "./core/openai-compatible-transport.js";
 export * from "./core/change-set.js";
 export * from "./core/project-workspace-store.js";
 export * from "./core/change-application.js";
+export * from "./core/build-pipeline.js";
