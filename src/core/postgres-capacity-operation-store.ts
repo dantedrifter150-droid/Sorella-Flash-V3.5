@@ -27,6 +27,26 @@ export class PostgresCapacityOperationStore implements CapacityOperationStore {
     } finally { connection.release(); }
   }
 
+  async listNonTerminal(scopeId: string, limit = 100): Promise<CapacityOperationRecord[]> {
+    validateIds(scopeId, "list");
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+      throw new Error("Capacity operation list limit must be an integer from 1 to 500.");
+    }
+    const connection = await this.pool.connect();
+    try {
+      const result = await connection.query<OperationRow>(
+        `SELECT scope_id, operation_id, phase, desired_workers, previous_workers,
+          changed_worker_ids, revision,
+          (extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms,
+          (extract(epoch FROM updated_at) * 1000)::bigint AS updated_at_ms, last_error
+         FROM sorella_capacity_operations
+         WHERE scope_id = $1 AND phase NOT IN ('applied', 'failed')
+         ORDER BY created_at ASC, operation_id ASC LIMIT $2`,
+        [scopeId, limit]
+      );
+      return result.rows.map(mapRow);
+    } finally { connection.release(); }
+  }
   async create(record: CapacityOperationRecord): Promise<void> {
     validateRecord(record);
     if (record.revision !== 0) throw new Error("New capacity operations must start at revision zero.");
