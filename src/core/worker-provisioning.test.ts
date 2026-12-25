@@ -73,6 +73,19 @@ describe("WorkerCapacityActuator", () => {
     });
   });
 
+  it("rejects a provider that reports a pre-existing worker as newly provisioned", async () => {
+    const provider = new FakeProvider([{ workerId: "worker-a", availability: "online", activeJobs: 0 }]);
+    provider.provision = async (request) => {
+      provider.provisionCalls.push(request);
+      provider.workers.push({ workerId: "worker-b", availability: "online", activeJobs: 0 });
+      return ["worker-a"];
+    };
+    const actuator = new WorkerCapacityActuator(options(provider));
+    await expect(actuator.apply({
+      operationId: "capacity-108", evaluation: evaluation("scale-up", 1, 2, 1), minWorkers: 1, maxWorkers: 5
+    })).rejects.toThrow(/already existed/);
+  });
+
   it("drains only idle workers before terminating and verifies final inventory", async () => {
     const provider = new FakeProvider([
       { workerId: "worker-a", availability: "online", activeJobs: 0 },
@@ -86,6 +99,22 @@ describe("WorkerCapacityActuator", () => {
     expect(provider.drainCalls[0]?.workerIds).toEqual(["worker-a"]);
     expect(provider.terminateCalls[0]?.workerIds).toEqual(["worker-a"]);
     expect(result).toMatchObject({ status: "applied", actualWorkers: 2, changedWorkerIds: ["worker-a"] });
+  });
+
+  it("rejects scale-down if termination also removes an unrelated worker", async () => {
+    const provider = new FakeProvider([
+      { workerId: "worker-a", availability: "online", activeJobs: 0 },
+      { workerId: "worker-b", availability: "online", activeJobs: 0 }
+    ]);
+    provider.terminate = async (request) => {
+      provider.terminateCalls.push(request);
+      provider.workers = provider.workers.filter((worker) =>
+        worker.workerId !== request.workerIds[0] && worker.workerId !== "worker-b");
+    };
+    const actuator = new WorkerCapacityActuator(options(provider));
+    await expect(actuator.apply({
+      operationId: "capacity-109", evaluation: evaluation("scale-down", 2, 1, -1), minWorkers: 1, maxWorkers: 5
+    })).rejects.toThrow(/unrelated worker inventory/);
   });
 
   it("blocks scale-down when there are not enough idle workers", async () => {
