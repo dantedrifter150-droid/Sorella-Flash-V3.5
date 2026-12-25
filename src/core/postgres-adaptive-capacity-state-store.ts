@@ -1,5 +1,5 @@
 import type { AdaptiveCapacityState } from "./adaptive-capacity.js";
-import type { AdaptiveCapacityStateStore, StoredAdaptiveCapacityState } from "./adaptive-capacity-state-store.js";
+import type { AdaptiveCapacityRevisionConflictError, AdaptiveCapacityStateStore, StoredAdaptiveCapacityState } from "./adaptive-capacity-state-store.js";
 import type { SqlPool } from "./postgres-worker-queue-store.js";
 
 /** Shared PostgreSQL state with optimistic revision checks for concurrent orchestrators. */
@@ -45,7 +45,7 @@ export class PostgresAdaptiveCapacityStateStore implements AdaptiveCapacityState
          RETURNING scope_id`,
         [record.scopeId, JSON.stringify(record.state), record.revision, record.updatedAt, expectedRevision]
       );
-      if (result.rowCount !== 1) throw new Error("Adaptive capacity state revision conflict.");
+      if (result.rowCount !== 1) throw new AdaptiveCapacityRevisionConflictError();
     } finally { connection.release(); }
   }
 
