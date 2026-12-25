@@ -55,7 +55,7 @@ export class PostgresWorkerControlPlane {
   }
 
   async heartbeat(workerId: string, activeJobIds: string[] = []): Promise<WorkerRecord> {
-    await this.store.heartbeat(workerId, activeJobIds, this.leaseDurationMs, this.heartbeatTimeoutMs);
+    await this.store.heartbeat(workerId, activeJobIds, this.leaseDurationMs);
     const worker = (await this.listWorkers()).find((record) => record.workerId === workerId);
     if (!worker) throw new Error("Worker is not registered.");
     return worker;
