@@ -36,3 +36,4 @@ export * from "./core/predictive-queue-scaling.js";
 export * from "./core/scaling-guardrails.js";
 export * from "./core/scale-down-guardrails.js";
 export * from "./core/adaptive-capacity.js";
+export * from "./core/adaptive-capacity-state-store.js";
