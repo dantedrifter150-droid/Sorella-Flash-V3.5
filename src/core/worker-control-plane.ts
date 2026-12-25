@@ -187,11 +187,11 @@ export class WorkerControlPlane {
       const circuit = evaluateWorkerCircuit({ consecutiveFailures: worker.consecutiveFailures,
         openedUntil: worker.circuitOpenedUntil, probeActive: worker.circuitProbeActive }, timestamp);
       if (!circuit.allowWork || (circuit.state === "half-open" && worker.activeJobs > 0)) return null;
-      if (circuit.state === "half-open") worker.circuitProbeActive = true;
       const job = [...this.jobs.values()]
         .filter((candidate) => candidate.status === "queued" && candidate.attempts < candidate.maxAttempts)
         .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0];
       if (!job) return null;
+      if (circuit.state === "half-open") worker.circuitProbeActive = true;
       job.status = "running";
       job.attempts += 1;
       job.workerId = worker.workerId;
