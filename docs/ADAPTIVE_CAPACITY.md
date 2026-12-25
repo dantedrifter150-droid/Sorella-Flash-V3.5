@@ -134,3 +134,22 @@ states always return `manual-reconciliation`. The helper never calls the
 provider, advances the journal, or authorizes blind retries; the caller must
 persist any resulting phase change with compare-and-swap and use the provider's
 stable idempotency keys for permitted lifecycle calls.
+
+
+### Locked recovery coordinator
+
+`CapacityOperationRecoveryService` ties bounded journal discovery to a fresh
+provider inventory snapshot while holding the same per-scope
+`WorkerCapacityLock` used by capacity mutations. It uses revision-checked
+journal transitions to mark inventory-verified provisioning/termination as
+applied, and to move inconsistent operations into `needs-reconciliation`.
+Revision conflicts are reported per operation rather than overwriting newer
+state.
+
+The coordinator intentionally does not provision, drain, or terminate workers.
+A still-planned operation and a safely-drained operation are returned as
+`action-required` for a separately approved executor to handle. This keeps
+crash recovery observable and serialized without turning a restart into an
+implicit authorization to mutate infrastructure. Use the same PostgreSQL
+advisory-lock implementation for both the actuator and recovery service in
+multi-replica deployments.
