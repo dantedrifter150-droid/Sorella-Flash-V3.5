@@ -14,3 +14,19 @@ This module does not provision, drain, or terminate workers. Persist the returne
 state durably and route approved recommendations through the existing worker
 registration, lease, drain, and operator-control lifecycle. Apply the reported
 worker count only after the underlying capacity operation succeeds.
+
+## Durable decision state
+
+Use `AdaptiveCapacityStateStore` to retain the two guardrail state machines
+between evaluations. `InMemoryAdaptiveCapacityStateStore` is intended for
+tests and local development. `JsonFileAdaptiveCapacityStateStore` provides
+atomic per-scope file replacement for a single application process and stores
+files with owner-only permissions.
+
+Give each independent queue or region a stable, validated scope ID. Persist
+the planner's returned `nextState` and increment the record revision only
+after the caller has accepted the evaluation. The JSON adapter is not a
+multi-instance coordination mechanism: production deployments with multiple
+orchestrator instances should implement the interface using a transactional
+database and revision compare-and-swap to prevent lost updates. Do not treat
+a recommendation as a completed worker lifecycle operation.
