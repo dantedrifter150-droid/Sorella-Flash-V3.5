@@ -131,4 +131,24 @@ describe("PostgresWorkerQueueStore", () => {
     expect(statements.at(-1)).toBe("COMMIT");
     expect(pool.last.released).toBe(true);
   });
+
+  it("fails permanent build errors immediately in the distributed queue", async () => {
+    const pool = new FakePool((sql) => {
+      if (sql.includes("SELECT worker_id FROM sorella_workers")) return { rows: [{ worker_id: "worker-1" }], rowCount: 1 };
+      if (sql.includes("SELECT * FROM sorella_build_jobs")) return { rows: [jobRow], rowCount: 1 };
+      if (sql.includes("UPDATE sorella_build_jobs SET status")) {
+        return { rows: [{ ...jobRow, status: "failed", worker_id: null, lease_token: null, lease_expires_at: null,
+          error_message: "Invalid input: malformed project manifest" }], rowCount: 1 };
+      }
+      return empty();
+    });
+    const store = new PostgresWorkerQueueStore(pool);
+    const settled = await store.settle({
+      workerId: "worker-1", jobId: "job-1", leaseToken: "lease-1",
+      outcome: { status: "failed", error: "Invalid input: malformed project manifest" }
+    });
+    expect(settled.status).toBe("failed");
+    expect(pool.last.statements.at(-1)?.sql).toBe("COMMIT");
+    expect(pool.last.released).toBe(true);
+  });
 });
