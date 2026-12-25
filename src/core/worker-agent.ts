@@ -22,6 +22,8 @@ export interface WorkerAgentOptions {
   pollIntervalMs?: number;
   heartbeatIntervalMs?: number;
   requestTimeoutMs?: number;
+  errorBackoffMaxMs?: number;
+  random?: () => number;
   onEvent?: (event: WorkerAgentEvent) => void;
 }
 export type WorkerAgentEvent =
@@ -36,6 +38,23 @@ export class WorkerAgentError extends Error {
 }
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+export function calculateWorkerErrorBackoffMs(
+  pollIntervalMs: number,
+  consecutiveFailures: number,
+  maxBackoffMs: number,
+  randomValue = 0.5
+): number {
+  if (!Number.isSafeInteger(pollIntervalMs) || pollIntervalMs < 100 ||
+      !Number.isSafeInteger(consecutiveFailures) || consecutiveFailures < 1 ||
+      !Number.isSafeInteger(maxBackoffMs) || maxBackoffMs < 100 ||
+      !Number.isFinite(randomValue)) {
+    throw new WorkerAgentError("Worker retry backoff inputs are invalid.");
+  }
+  const exponent = Math.min(consecutiveFailures - 1, 30);
+  const base = Math.min(maxBackoffMs, pollIntervalMs * (2 ** exponent));
+  const jitter = 0.5 + Math.min(1, Math.max(0, randomValue)) * 0.5;
+  return Math.max(100, Math.round(base * jitter));
 }
 function validatePayload(value: unknown): BuildJobPayload {
   if (!isObject(value) || typeof value.projectId !== "string" || !value.projectId.trim() ||
@@ -93,6 +112,7 @@ export class SorellaWorkerAgent {
   private readonly pollIntervalMs: number;
   private readonly heartbeatIntervalMs: number;
   private readonly requestTimeoutMs: number;
+  private readonly errorBackoffMaxMs: number;
   private activeJobId: string | null = null;
 
   constructor(private readonly options: WorkerAgentOptions) {
@@ -104,7 +124,8 @@ export class SorellaWorkerAgent {
     this.pollIntervalMs = options.pollIntervalMs ?? 2_000;
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 20_000;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 15_000;
-    for (const value of [this.pollIntervalMs, this.heartbeatIntervalMs, this.requestTimeoutMs]) {
+    this.errorBackoffMaxMs = options.errorBackoffMaxMs ?? 30_000;
+    for (const value of [this.pollIntervalMs, this.heartbeatIntervalMs, this.requestTimeoutMs, this.errorBackoffMaxMs]) {
       if (!Number.isSafeInteger(value) || value < 100 || value > 300_000) throw new WorkerAgentError("Worker agent timing options are outside safe bounds.");
     }
     if (!options.workerId.trim() || options.workerId.length > 200) throw new WorkerAgentError("Worker ID is invalid.");
@@ -189,13 +210,22 @@ export class SorellaWorkerAgent {
     else signal.addEventListener("abort", onAbort, { once: true });
 
     try {
+      let consecutiveFailures = 0;
       while (!signal.aborted) {
         try {
           const worked = await this.runOnce();
+          consecutiveFailures = 0;
           if (!worked && !signal.aborted) await delay(this.pollIntervalMs, signal);
         } catch (error) {
+          consecutiveFailures = Math.min(consecutiveFailures + 1, 31);
           this.options.onEvent?.({ type: "error", message: error instanceof Error ? error.message : "Worker loop failed." });
-          if (!signal.aborted) await delay(this.pollIntervalMs, signal);
+          if (!signal.aborted) {
+            const randomValue = this.options.random?.() ?? Math.random();
+            const backoff = calculateWorkerErrorBackoffMs(
+              this.pollIntervalMs, consecutiveFailures, this.errorBackoffMaxMs, randomValue
+            );
+            await delay(backoff, signal);
+          }
         }
       }
     } finally {
