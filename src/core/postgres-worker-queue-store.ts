@@ -57,11 +57,18 @@ export class PostgresWorkerQueueStore {
       const saved = await connection.query<JobRow>(
         `INSERT INTO sorella_build_jobs (job_id, idempotency_key, payload, status, attempts, max_attempts)
          VALUES ($1, $2, $3::jsonb, 'queued', 0, $4)
-         ON CONFLICT (idempotency_key) DO UPDATE SET idempotency_key = EXCLUDED.idempotency_key
+         ON CONFLICT (idempotency_key) DO UPDATE
+         SET idempotency_key = sorella_build_jobs.idempotency_key
+         WHERE sorella_build_jobs.payload = EXCLUDED.payload
+           AND sorella_build_jobs.max_attempts = EXCLUDED.max_attempts
          RETURNING *`,
         [randomUUID(), idempotencyKey, JSON.stringify(payload), maxAttempts]
       );
-      return mapJob(saved.rows[0]);
+      const existingOrCreated = saved.rows[0];
+      if (!existingOrCreated) {
+        throw new Error("Idempotency key was already used for a different payload or retry policy.");
+      }
+      return mapJob(existingOrCreated);
     } finally { connection.release(); }
   }
 
