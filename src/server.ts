@@ -189,7 +189,7 @@ async function start(): Promise<void> {
       sendJson(response, 200, { queue: await workerControlPlane.queueStats() });
       return;
     }
-    const buildJobMatch = request.method === "GET" ? url.pathname.match(/^\\/v1\\/build-jobs\\/([^/]+)$/) : null;
+    const buildJobMatch = request.method === "GET" ? url.pathname.match(/^\/v1\/build-jobs\/([^/]+)$/) : null;
     if (buildJobMatch) {
       if (!authenticateToken(request, config.apiToken)) {
         sendJson(response, 401, { error: { code: "UNAUTHENTICATED", message: "Authentication is required." } });
