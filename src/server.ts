@@ -271,6 +271,15 @@ async function start(): Promise<void> {
     await apiHandler(request, response);
   });
 
+  const maintenanceTimer = workerControlPlane
+    ? setInterval(() => {
+        void workerControlPlane.expireLeases().catch((error: unknown) => {
+          console.error("Worker lease maintenance failed:", error instanceof Error ? error.message : "unknown error");
+        });
+      }, 10_000)
+    : null;
+  maintenanceTimer?.unref();
+
   server.listen(config.port, config.host, () => {
     console.log(`Sorella API listening on http://${config.host}:${config.port}`);
     console.log(`Data directory: ${config.dataDirectory}`);
@@ -279,6 +288,7 @@ async function start(): Promise<void> {
 
   const shutdown = (signal: string) => {
     console.log(`Received ${signal}; closing Sorella API.`);
+    if (maintenanceTimer) clearInterval(maintenanceTimer);
     server.close((error) => {
       if (error) {
         console.error("Server shutdown failed.");
