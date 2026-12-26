@@ -152,6 +152,22 @@ describe("Sorella local application integration", () => {
     expect(queuedBody.job.status).toBe("queued");
     expect(queuedBody.job.revision).toBe(1);
 
+    const queuedStatus = await fetch(`${baseUrl}/v1/build-jobs/${queuedBody.job.id}`, {
+      headers: { authorization: `Bearer ${token}` }
+    });
+    expect(queuedStatus.status).toBe(200);
+    const queuedStatusBody = await queuedStatus.json() as { job: { status: string; attempts: number } };
+    expect(queuedStatusBody.job.status).toBe("queued");
+    expect(queuedStatusBody.job.attempts).toBe(0);
+
+    const queueStats = await fetch(`${baseUrl}/v1/build-queue/stats`, {
+      headers: { authorization: `Bearer ${token}` }
+    });
+    expect(queueStats.status).toBe(200);
+    const queueStatsBody = await queueStats.json() as { queue: { queued: number; running: number } };
+    expect(queueStatsBody.queue.queued).toBe(1);
+    expect(queueStatsBody.queue.running).toBe(0);
+
     const unauthenticatedWorker = await fetch(`${baseUrl}/v1/worker/claim`, {
       method: "POST", headers: { "content-type": "application/json" }, body: "{}"
     });
@@ -179,6 +195,22 @@ describe("Sorella local application integration", () => {
     const completedBody = await completed.json() as { job: { status: string; result: { exitCode: number } } };
     expect(completedBody.job.status).toBe("completed");
     expect(completedBody.job.result.exitCode).toBe(0);
+
+    const completedStatus = await fetch(`${baseUrl}/v1/build-jobs/${queuedBody.job.id}`, {
+      headers: { authorization: `Bearer ${token}` }
+    });
+    expect(completedStatus.status).toBe(200);
+    const completedStatusBody = await completedStatus.json() as { job: { status: string; result: { exitCode: number } } };
+    expect(completedStatusBody.job.status).toBe("completed");
+    expect(completedStatusBody.job.result.exitCode).toBe(0);
+
+    const finalQueueStats = await fetch(`${baseUrl}/v1/build-queue/stats`, {
+      headers: { authorization: `Bearer ${token}` }
+    });
+    const finalStatsBody = await finalQueueStats.json() as { queue: { queued: number; running: number; completed: number } };
+    expect(finalStatsBody.queue.queued).toBe(0);
+    expect(finalStatsBody.queue.running).toBe(0);
+    expect(finalStatsBody.queue.completed).toBe(1);
 
     const prepared = await fetch(`${baseUrl}/v1/builds`, {
       method: "POST",
