@@ -177,6 +177,45 @@ async function start(): Promise<void> {
       await workerHandler(request, response);
       return;
     }
+    if (url.pathname === "/v1/build-queue/stats" && request.method === "GET") {
+      if (!authenticateToken(request, config.apiToken)) {
+        sendJson(response, 401, { error: { code: "UNAUTHENTICATED", message: "Authentication is required." } });
+        return;
+      }
+      if (!workerControlPlane) {
+        sendJson(response, 503, { error: { code: "WORKER_NOT_CONFIGURED", message: "Worker queue is not configured." } });
+        return;
+      }
+      sendJson(response, 200, { queue: await workerControlPlane.queueStats() });
+      return;
+    }
+    const buildJobMatch = request.method === "GET" ? url.pathname.match(/^\\/v1\\/build-jobs\\/([^/]+)$/) : null;
+    if (buildJobMatch) {
+      if (!authenticateToken(request, config.apiToken)) {
+        sendJson(response, 401, { error: { code: "UNAUTHENTICATED", message: "Authentication is required." } });
+        return;
+      }
+      if (!workerControlPlane) {
+        sendJson(response, 503, { error: { code: "WORKER_NOT_CONFIGURED", message: "Worker queue is not configured." } });
+        return;
+      }
+      let jobId: string;
+      try { jobId = decodeURIComponent(buildJobMatch[1]!); }
+      catch { sendJson(response, 400, { error: { code: "INVALID_JOB_ID", message: "Job ID is invalid." } }); return; }
+      const job = await workerControlPlane.getJob(jobId);
+      if (!job) {
+        sendJson(response, 404, { error: { code: "JOB_NOT_FOUND", message: "Build job was not found." } });
+        return;
+      }
+      sendJson(response, 200, { job: {
+        id: job.id, status: job.status, projectId: job.payload.projectId, revision: job.payload.revision,
+        attempts: job.attempts, maxAttempts: job.maxAttempts, createdAt: job.createdAt, updatedAt: job.updatedAt,
+        ...(job.workerId ? { workerId: job.workerId } : {}),
+        ...(job.result ? { result: job.result } : {}),
+        ...(job.error ? { error: job.error } : {})
+      } });
+      return;
+    }
     if (url.pathname === "/v1/build-jobs" && request.method === "POST") {
       if (!authenticateToken(request, config.apiToken)) {
         sendJson(response, 401, { error: { code: "UNAUTHENTICATED", message: "Authentication is required." } });
